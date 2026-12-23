@@ -91,6 +91,17 @@ class XrayVpnService : VpnService() {
         }
 
         val isRunning get() = instance != null
+
+        /** After being killed: at most 3 comebacks in 10 minutes, so a core that crashes the app at every start doesn't do so forever. */
+        fun mayRestart(context: Context): Boolean {
+            if (!Repository.settings.value.autoReconnect || prepare(context) != null) return false
+            val prefs = context.getSharedPreferences("restarts", Context.MODE_PRIVATE)
+            val now = System.currentTimeMillis()
+            val recent = prefs.getString("at", null).orEmpty().split(',').mapNotNull { it.toLongOrNull() }.filter { now - it in 0..600_000 }
+            if (recent.size >= 3) return false
+            prefs.edit().putString("at", (recent + now).joinToString(",")).commit()
+            return true
+        }
     }
 
     // Core start can take a moment: never block the main thread
@@ -132,7 +143,7 @@ class XrayVpnService : VpnService() {
         }
         // No request: Android started it. Always-on VPN sends an intent; none means the app's process had died with
         // the tunnel up and Android brings the service back.
-        if (requested == null && intent == null && !mayRestart()) { requestStop(); return START_NOT_STICKY }
+        if (requested == null && intent == null && !mayRestart(this)) { requestStop(); return START_NOT_STICKY }
         val pool = requested?.pool ?: VpnController.poolForSystemStart(restarted = intent == null)
         if (pool.isEmpty()) { requestStop(); return START_NOT_STICKY }
         stopping = false
@@ -140,6 +151,7 @@ class XrayVpnService : VpnService() {
         worker.execute {
             runCatching { startTunnel(pool) }
                 .onSuccess {
+                    if (Repository.settings.value.autoReconnect) ComebackService.arm(this)
                     requested?.done?.complete(Unit)
                     if (requested == null) VpnController.onSystemStart(pool)
                 }
@@ -150,17 +162,6 @@ class XrayVpnService : VpnService() {
 
     /** Sticky: if Android kills the app to free memory, it brings the tunnel back afterwards. */
     private fun stickiness() = if (Repository.settings.value.autoReconnect) START_STICKY else START_NOT_STICKY
-
-    /** At most 3 comebacks in 10 minutes: a core that crashes the app at every start must not do so forever. */
-    private fun mayRestart(): Boolean {
-        if (!Repository.settings.value.autoReconnect || prepare(this) != null) return false
-        val prefs = getSharedPreferences("restarts", Context.MODE_PRIVATE)
-        val now = System.currentTimeMillis()
-        val recent = prefs.getString("at", null).orEmpty().split(',').mapNotNull { it.toLongOrNull() }.filter { now - it in 0..600_000 }
-        if (recent.size >= 3) return false
-        prefs.edit().putString("at", (recent + now).joinToString(",")).commit()
-        return true
-    }
 
     /**
      * The saved WARP account traffic leaves through ([AppSettings.warpExit]): the best-scoring one, as a plain WARP
@@ -239,6 +240,7 @@ class XrayVpnService : VpnService() {
     }
 
     private fun shutdown() {
+        ComebackService.disarm(this)
         HevTunnel.stop()
         XrayCore.stop()
         runCatching { tun?.close() }
@@ -258,6 +260,7 @@ class XrayVpnService : VpnService() {
 
     override fun onDestroy() {
         val dropped = !stopping
+        ComebackService.disarm(this)
         probe = null
         activeKeys = emptySet()
         HevTunnel.stop()

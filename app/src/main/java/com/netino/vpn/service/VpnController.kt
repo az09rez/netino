@@ -275,6 +275,14 @@ object VpnController {
         return runCatching { Repository.readExtra(LAST_POOL) }.getOrNull().orEmpty().split(',').mapNotNull { byId[it] }.ifEmpty { selected }
     }
 
+    /** Android killed the app with the tunnel up and restarted it: connect to the same servers again. False if there are none. */
+    fun comeBack(): Boolean {
+        if (isActive || searching) return true
+        val pool = poolForSystemStart(restarted = true).ifEmpty { return false }
+        machine.begin("connect") { if (!connectPool(pool)) notifyDropped() }
+        return true
+    }
+
     /** The system started the tunnel itself (always-on VPN, or after killing the app): show it as connected and monitor it. */
     fun onSystemStart(pool: List<Server>) {
         val server = pool.firstOrNull() ?: return
