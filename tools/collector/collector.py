@@ -287,23 +287,23 @@ def key_of(c):
 # ---------------------------------------------------------------- Xray outbound (mirrors XrayConfigBuilder)
 
 def outbound(c, tag):
+    # Flat "settings" (address, port, user fields directly in settings): Xray 26.12.22 removed the old
+    # settings.vnext[] / settings.servers[] layout; the flat one also works on older Xray (tested on 26.11.9)
     x, a, p = c["x"], c["address"], c["port"]
     proto = c["proto"]
+    settings = {"address": a, "port": p}
     if proto == "vmess":
-        settings = {"vnext": [{"address": a, "port": p, "users": [
-            {"id": x["uuid"], "alterId": x.get("alterId", 0), "security": x.get("method") or "auto"}]}]}
+        settings.update(id=x["uuid"], security=x.get("method") or "auto")
     elif proto == "vless":
-        u = {"id": x["uuid"], "encryption": x.get("encryption") or "none"}
+        settings.update(id=x["uuid"], encryption=x.get("encryption") or "none")
         if x.get("flow"):
-            u["flow"] = x["flow"]
-        settings = {"vnext": [{"address": a, "port": p, "users": [u]}]}
+            settings["flow"] = x["flow"]
     elif proto == "trojan":
-        s = {"address": a, "port": p, "password": x["uuid"]}
+        settings["password"] = x["uuid"]
         if x.get("flow"):
-            s["flow"] = x["flow"]
-        settings = {"servers": [s]}
+            settings["flow"] = x["flow"]
     else:
-        settings = {"servers": [{"address": a, "port": p, "method": x["method"], "password": x["uuid"]}]}
+        settings.update(method=x["method"], password=x["uuid"])
     out = {"tag": tag, "protocol": "shadowsocks" if proto == "ss" else proto, "settings": settings}
     if proto != "ss":
         out["streamSettings"] = stream(c)
@@ -394,7 +394,15 @@ def xray_accepts(xray, items, workdir):
     path = Path(workdir, "check.json")
     path.write_text(json.dumps(xray_config(items, 20000)))
     r = subprocess.run([xray, "run", "-test", "-c", str(path)], capture_output=True, timeout=60)
+    if r.returncode != 0 and len(items) == 1 and not REJECTED:
+        # Show once why Xray refuses a config, so a breaking Xray release is visible in the log
+        REJECTED.append(1)
+        lines = (r.stdout + r.stderr).decode(errors="replace").strip().splitlines()
+        log(f"  xray rejected a config: {lines[-1][:400] if lines else r.returncode}")
     return r.returncode == 0
+
+
+REJECTED = []
 
 
 def valid_subset(xray, items, workdir):

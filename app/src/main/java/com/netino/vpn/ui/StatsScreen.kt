@@ -122,6 +122,7 @@ fun StatsScreen(modifier: Modifier) {
                 }
             }
         }
+        item { CapCard(usage) }
         item { MonthChart(days30) }
         item { DailyList(days30.takeLast(7).reversed()) }
         item {

@@ -2,6 +2,9 @@ package com.netino.desktop
 
 import com.netino.vpn.core.BatchTester
 import com.netino.vpn.core.CdnDetector
+import com.netino.vpn.core.DataCap
+import com.netino.vpn.core.ExitInfo
+import com.netino.vpn.core.ExitProbe
 import com.netino.vpn.core.HevTunnel
 import com.netino.vpn.core.NationalNet
 import com.netino.vpn.core.NetReport
@@ -21,11 +24,11 @@ import com.netino.vpn.data.Repository
 import com.netino.vpn.data.Server
 import com.netino.vpn.data.WarpExit
 import com.netino.vpn.service.XrayVpnService
-import com.netino.desktop.vpn.Machine
-import com.netino.desktop.vpn.ReconnectPolicy
-import com.netino.desktop.vpn.Failover
-import com.netino.desktop.vpn.HealthWindow
-import com.netino.desktop.vpn.Score
+import com.netino.vpn.core.Machine
+import com.netino.vpn.core.ReconnectPolicy
+import com.netino.vpn.core.Failover
+import com.netino.vpn.core.HealthWindow
+import com.netino.vpn.core.Score
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineExceptionHandler
 import kotlinx.coroutines.CoroutineScope
@@ -311,8 +314,7 @@ object Controller {
         val first = pool.firstOrNull() ?: run { move(ConnState.Error(L.t("سروری نیست", "no server"))); return false }
         machine.phase.first { it != Machine.Phase.DISCONNECTING }
         Repository.select(first.id)
-        if (!move(ConnState.Connecting(first), "connect")) return false
-        val epoch = machine.epoch
+        val epoch = machine.attempt("connect") { _state.value = ConnState.Connecting(first) } ?: return false
         return try {
             withTimeoutOrNull(8_000) { coroutineScope { pool.map { async(Dispatchers.IO) { TlsPin.forServer(it) } }.awaitAll() } }
             machine.exclusive { withContext(Dispatchers.IO) { startEngine(pool) } }
@@ -931,6 +933,7 @@ object Controller {
                 _traffic.update { it.copy(downBps = (dRx / secs).toLong(), upBps = (dTx / secs).toLong(), sessionRx = it.sessionRx + dRx, sessionTx = it.sessionTx + dTx) }
                 Repository.addUsage(day.format(Date()), dRx, dTx)
                 if (now - lastPersist >= 60_000) { lastPersist = now; Repository.persistUsage() }
+                if (checkCap(day.format(Date()))) return@launch
 
                 if (now - lastHealth >= HEALTH_EVERY_MS && healthJob?.isActive != true) {
                     lastHealth = now
@@ -944,43 +947,37 @@ object Controller {
         }
     }
 
+    /** The user's data cap: warns at 80 % and 100 %, and disconnects there if asked to (true: it did). */
+    private fun checkCap(day: String): Boolean {
+        val s = Repository.settings.value
+        val (level, told) = DataCap.due(s, Repository.usage.value, day) ?: return false
+        Repository.updateSettings { it.copy(capNotified = told) }
+        val full = level >= DataCap.FULL
+        val off = full && s.capDisconnect
+        val title = if (full) L.t("سقف مصرف پر شد", "Data cap reached") else L.t("۸۰٪ سقف مصرف استفاده شد", "80% of the data cap used")
+        log(title)
+        notify(title, if (off) L.t("نتینو قطع شد. اگر دوباره وصل شوید، تا دورهٔ بعد دیگر قطع نمی‌کند.", "Netino disconnected. If you connect again, it won't cut off again this period.")
+            else L.t("سقف را از صفحهٔ مصرف تغییر دهید.", "Change the cap on the Usage page."))
+        if (off) disconnect()
+        return off
+    }
+
     // ---------------- where traffic leaves (measured through the tunnel) ----------------
 
-    /** The address the internet sees now, with its country and ISP, measured from outside through the connection. */
-    data class ExitInfo(val ip: String, val country: String?, val countryCode: String?, val city: String?, val isp: String?, val at: Long)
     private val _exit = MutableStateFlow<ExitInfo?>(null)
     val exit: StateFlow<ExitInfo?> = _exit.asStateFlow()
     private var exitJob: Job? = null
 
-    /**
-     * Asks an echo service, through Netino's own local SOCKS port (so through the tunnel, as the user's programs
-     * go), which address it sees: proof that traffic really leaves elsewhere. ipwho.is gives country and ISP;
-     * Cloudflare's trace (address and country only) if it doesn't answer.
-     */
+    /** Which address the internet sees ([ExitProbe]), asked through Netino's own local port, as the user's programs go. */
     fun measureExit() {
         exitJob?.cancel()
         _exit.value = null
         exitJob = scope.launch(Dispatchers.IO) {
             delay(1_500)
-            val http = okhttp3.OkHttpClient.Builder()
-                .proxy(Proxy(Proxy.Type.SOCKS, java.net.InetSocketAddress("127.0.0.1", LOCAL_SOCKS)))
-                .callTimeout(java.time.Duration.ofSeconds(12)).build()
-            fun get(url: String): String? = runCatching {
-                http.newCall(okhttp3.Request.Builder().url(url).header("User-Agent", "Netino").build()).execute().use { r -> if (r.isSuccessful) r.body?.string() else null }
-            }.getOrNull()
-            val info = get("https://ipwho.is/")?.let { body ->
-                runCatching {
-                    val o = Json.parseToJsonElement(body).jsonObject
-                    if (o["success"]?.jsonPrimitive?.content == "false") null
-                    else ExitInfo(o["ip"]!!.jsonPrimitive.content, o["country"]?.jsonPrimitive?.content, o["country_code"]?.jsonPrimitive?.content,
-                        o["city"]?.jsonPrimitive?.content, o["connection"]?.jsonObject?.get("isp")?.jsonPrimitive?.content, System.currentTimeMillis())
-                }.getOrNull()
-            } ?: get("https://1.1.1.1/cdn-cgi/trace")?.let { body ->
-                val kv = body.lines().mapNotNull { l -> l.split('=', limit = 2).takeIf { it.size == 2 }?.let { it[0] to it[1] } }.toMap()
-                kv["ip"]?.let { ExitInfo(it, null, kv["loc"], null, null, System.currentTimeMillis()) }
-            }
+            val info = ExitProbe.measure(okhttp3.OkHttpClient.Builder()
+                .proxy(Proxy(Proxy.Type.SOCKS, java.net.InetSocketAddress("127.0.0.1", LOCAL_SOCKS))).build())
             if (_state.value is ConnState.Connected) _exit.value = info
-            info?.let { log(L.t("آی‌پی خروجی: ${it.ip}", "Exit address: ${it.ip}") + listOfNotNull(it.country, it.isp).joinToString(" • ", prefix = " • ").takeIf { _ -> it.country != null || it.isp != null }.orEmpty()) }
+            info?.let { log(L.t("آی‌پی خروجی: ${it.ip}", "Exit address: ${it.ip}") + listOfNotNull(it.country, it.isp).joinToString("") { p -> " • $p" }) }
         }
     }
 
