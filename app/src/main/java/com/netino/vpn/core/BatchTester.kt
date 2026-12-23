@@ -6,10 +6,15 @@ import com.netino.vpn.data.Repository
 import com.netino.vpn.data.PingKind
 import com.netino.vpn.data.Server
 import com.netino.vpn.service.XrayVpnService
+import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitAll
+import kotlinx.coroutines.awaitCancellation
 import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.ensureActive
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.Semaphore
 import kotlinx.coroutines.sync.withLock
@@ -128,6 +133,8 @@ object BatchTester {
                                 val ms = if (scan > 0) SpeedProbe.delay(ep.port, ep.user, ep.pass, settings.testUrl, tries = 1, timeoutMs = 3000)
                                 else SpeedProbe.delay(ep.port, ep.user, ep.pass, settings.testUrl)
                                     .let { if (it > 0) it else SpeedProbe.delay(ep.port, ep.user, ep.pass, FALLBACK_URL, tries = 1) }
+                                // Cancelled meanwhile (its core is stopped under it): not the server's failure
+                                currentCoroutineContext().ensureActive()
                                 Pinger.Result(chunk[i], if (ms > 0) ms else Pinger.FAILED, PingKind.REAL, if (ms > 0) null else "timeout")
                                     .also(onResult)
                             }
@@ -189,10 +196,13 @@ object BatchTester {
         val core = runCatching {
             XrayCore.startTestCore(XrayConfigBuilder.buildBatch(chunk, ports, settings, pins, forceFragment = force))
         }.getOrNull() ?: return null
-        return try {
-            block(ports)
-        } finally {
-            XrayCore.stopTestCore(core)
+        return coroutineScope {
+            // Stops the core when the test ends, or the moment it is cancelled: requests waiting on a dead server
+            // then fail at once instead of holding the cancelled test until their timeout
+            val guard = launch(start = CoroutineStart.UNDISPATCHED) {
+                try { awaitCancellation() } finally { XrayCore.stopTestCore(core) }
+            }
+            try { block(ports) } finally { guard.cancel() }
         }
     }
 }

@@ -1,4 +1,4 @@
-package com.netino.desktop.vpn
+package com.netino.vpn.core
 
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.CoroutineStart
@@ -12,7 +12,8 @@ import kotlinx.coroutines.sync.withLock
 
 /**
  * The connection's state machine: the one place that decides which state the connection is in, and whether work
- * in flight is still wanted. Nothing here knows about Xray, ports or Windows, so it can be tested on its own.
+ * in flight is still wanted. Nothing here knows about Xray, Android or Windows: both apps use it, and it can be
+ * tested on its own.
  *
  *  - **phase**: disconnected → connecting → connected → disconnecting → disconnected. Moves not in [TRANSITIONS]
  *    are refused, so a crash landing at the same moment as a user's disconnect can't put the machine back into a
@@ -23,7 +24,7 @@ import kotlinx.coroutines.sync.withLock
  *  - **activity**: the one cancellable piece of long work (a server search, a reconnect countdown, a rescue). At
  *    most one runs; starting another cancels the first. That is what makes "disconnect" reliably stop work that
  *    hasn't touched the system yet.
- *  - **exclusive**: everything that touches the system (the core, the Windows proxy, routes, the firewall) runs
+ *  - **exclusive**: everything that touches the system (the core, the VPN service, the Windows proxy, the firewall) runs
  *    one at a time, so a connect and a disconnect never interleave.
  */
 class Machine(private val scope: CoroutineScope) {
@@ -41,15 +42,30 @@ class Machine(private val scope: CoroutineScope) {
 
     fun can(next: Phase) = next in TRANSITIONS.getValue(_phase.value)
 
-    /** Moves to [next] if that is legal from here; false (and nothing changes) otherwise. */
+    /**
+     * Moves to [next] if that is legal from here; false (and nothing changes) otherwise. [also] runs together with
+     * the move, so what the screen shows and the phase can't be set by two different moves.
+     */
     @Synchronized
-    fun to(next: Phase, reason: String = ""): Boolean {
+    fun to(next: Phase, reason: String = "", also: () -> Unit = {}): Boolean {
         val from = _phase.value
         if (next == from || !can(next)) return false
         _phase.value = next
         if (next == Phase.CONNECTING || next == Phase.DISCONNECTED) epoch++
+        also()
         onChange(from, next, reason)
         return true
+    }
+
+    /**
+     * Starts an attempt and returns its epoch, or null if connecting isn't legal now (a disconnect is under way).
+     * An attempt already running is superseded: it stops being current, so it neither reports nor cleans up.
+     */
+    @Synchronized
+    fun attempt(reason: String = "", also: () -> Unit = {}): Int? {
+        if (_phase.value == Phase.CONNECTING) { epoch++; also() }
+        else if (!to(Phase.CONNECTING, reason, also)) return null
+        return epoch
     }
 
     fun isCurrent(epoch: Int) = this.epoch == epoch

@@ -6,8 +6,17 @@ import android.os.Process
 import android.os.SystemClock
 import androidx.annotation.StringRes
 import com.netino.vpn.R
+import com.netino.vpn.core.DataCap
+import com.netino.vpn.core.ExitInfo
+import com.netino.vpn.core.ExitProbe
+import com.netino.vpn.core.Failover
+import com.netino.vpn.core.HealthWindow
 import com.netino.vpn.core.HevTunnel
+import com.netino.vpn.core.LocalRoutes
+import com.netino.vpn.core.Machine
 import com.netino.vpn.core.Pinger
+import com.netino.vpn.core.ReconnectPolicy
+import com.netino.vpn.core.Score
 import com.netino.vpn.data.TunEngine
 import com.netino.vpn.core.XrayCore
 import com.netino.vpn.data.NetKey
@@ -20,7 +29,7 @@ import com.netino.vpn.core.NetReport
 import com.netino.vpn.core.WireGuardCore
 import com.netino.vpn.data.PingKind
 import com.netino.vpn.core.SpeedProbe
-import java.util.concurrent.atomic.AtomicInteger
+import java.util.concurrent.ConcurrentHashMap
 import kotlinx.coroutines.CancellationException
 import com.netino.vpn.core.TlsPin
 import com.netino.vpn.core.NationalNet
@@ -36,11 +45,14 @@ import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeoutOrNull
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
@@ -71,7 +83,8 @@ data class LogEvent(val time: Long, val text: String)
 data class SearchProgress(val stage: Int, val done: Int, val total: Int, val name: String? = null)
 
 /**
- * Orchestrates both engines, one-tap switching, live traffic, health monitoring and auto-failover.
+ * Orchestrates both engines, one-tap switching, live traffic, health monitoring and auto-failover. Which state the
+ * connection is in, and whether work in flight is still wanted, is decided by the [Machine] shared with Windows.
  * The VPN permission (VpnService.prepare) must already be granted by the UI.
  */
 object VpnController {
@@ -94,20 +107,34 @@ object VpnController {
     val search: StateFlow<SearchProgress?> = _search.asStateFlow()
 
     private var monitorJob: Job? = null
-    private var searchJob: Job? = null
-    private var connectJob: Job? = null
+    /** Phases, attempts, the one cancellable activity and the exclusive section (see [Machine]). */
+    val machine = Machine(scope)
+    private val searching get() = machine.running != null
+    private val reconnectPolicy = ReconnectPolicy()
+
+    /** An automatic reconnect after a drop: try [attempt] of [max], at [at] (wall clock). */
+    data class Reconnect(val attempt: Int, val max: Int, val at: Long)
+    private val _reconnect = MutableStateFlow<Reconnect?>(null)
+    val reconnect: StateFlow<Reconnect?> = _reconnect.asStateFlow()
+
     /** When the last automatic re-test ran, and how many in a row found nothing better (each doubles the wait). */
     @Volatile private var lastAutoSwitch = 0L
     @Volatile private var autoSwitchMisses = 0
     private const val AUTO_SWITCH_GAP_MS = 5 * 60_000L
     private const val AUTO_SWITCH_CANDIDATES = 40
+    /** Quick connect's first try: this many of the best-known servers and a few untested ones, connecting once this many answered. */
+    private const val QUICK_TRY = 12
+    private const val QUICK_NEW = 4
+    private const val QUICK_ENOUGH = 3
+    /** A failed check is repeated after this long instead of waiting for the next regular one (screen on). */
+    private const val RECHECK_MS = 5_000L
+    /** Measuring the alternatives ahead of time: how often (screen on; twice that with the battery saver) and how many. */
+    private const val BACKUP_EVERY_MS = 5 * 60_000L
+    private const val BACKUP_FRESH_MS = 2 * 60_000L
+    private const val BACKUP_PROBES = 6
 
-    /** Bumped by every connect: a cancelled one only cleans up if no newer connect has started since. */
-    @Volatile private var connectGen = 0
-    @Volatile private var engineUp = false
-    /** Servers of the current connection, for reconnecting after a network change. */
+    /** Servers of the current connection, for reconnecting after a drop or a network change. */
     @Volatile private var lastPool: List<Server> = emptyList()
-    private var networkJob: Job? = null
 
     fun init(context: Context) {
         app = context.applicationContext
@@ -139,62 +166,95 @@ object VpnController {
 
     val isActive get() = _state.value is VpnState.Connected || _state.value is VpnState.Connecting
 
-    fun toggle() = if (isActive) disconnect() else connect()
+    /** The main button: anything running (a search, a reconnect countdown) is stopped by it, like the connection. */
+    fun toggle() = if (isActive || searching) disconnect() else connect()
+
+    /** Activities a second press must not restart; the others (a connect, a countdown, a switch) give way. */
+    private val HOLDING = setOf("fastest", "warp", "national", "emergency", "finder")
+    private fun busy() = machine.running?.kind in HOLDING
 
     /** Connect to [server] (or the selected one). If already connected, this is a seamless switch. */
     fun connect(server: Server? = Repository.selectedServer()) {
         cancelSearch()
-        connectJob = scope.launch { connectPool(listOfNotNull(server)) }
+        machine.begin("connect") { connectPool(listOfNotNull(server)) }
     }
+
+    /**
+     * Every change of the connection that isn't an attempt goes through here: the state on screen moves only if the
+     * machine accepts it, so a late result can't bring back a state the user already left.
+     */
+    private fun move(to: VpnState, reason: String = ""): Boolean {
+        val phase = when (to) {
+            is VpnState.Connecting -> Machine.Phase.CONNECTING
+            is VpnState.Connected -> Machine.Phase.CONNECTED
+            else -> Machine.Phase.DISCONNECTED
+        }
+        if (machine.phase.value == phase) { _state.value = to; return true }
+        return machine.to(phase, reason) { _state.value = to }
+    }
+
+    /** Takes the tunnel down and waits for it, after whatever else is touching the service. */
+    private suspend fun teardown() {
+        monitorJob?.cancel()
+        withContext(NonCancellable) { machine.exclusive { XrayVpnService.stopAndWait() } }
+        _traffic.value = Traffic()
+        clearLive()
+    }
+
+    private fun clearLive() { exitJob?.cancel(); _exit.value = null; _exitBusy.value = false; _health.value = null }
 
     /**
      * Starts the tunnel with one server (plain) or several (auto mode: Xray's balancer keeps
      * traffic on the best of them and moves away from a dying one without reconnecting).
      * Every protocol, WireGuard included, runs in the same Xray engine. Returns true once connected.
+     *
+     * One attempt: waits for a disconnect still cleaning up, claims an epoch, brings the service up inside the
+     * exclusive section, and says "connected" only if it is still the current attempt. A failure or a cancel cleans
+     * up, unless a newer attempt already took over.
      */
     private suspend fun connectPool(requested: List<Server>): Boolean {
         val pool = onePerKey(requested)
-        val first = pool.firstOrNull() ?: run { _state.value = VpnState.Error("no_server"); return false }
+        val first = pool.firstOrNull() ?: run { if (machine.phase.value == Machine.Phase.DISCONNECTED) move(VpnState.Error("no_server")); return false }
+        machine.phase.first { it != Machine.Phase.DISCONNECTING }
+        val epoch = machine.attempt("connect") { _state.value = VpnState.Connecting(first) } ?: return false
         Repository.select(first.id)
-        _state.value = VpnState.Connecting(first)
-        val gen = ++connectGen
+        suspend fun failed(message: String): Boolean {
+            if (machine.isCurrent(epoch)) { teardown(); if (machine.isCurrent(epoch)) move(VpnState.Error(message), "failed") }
+            return false
+        }
         return try {
             // Certificates of allowInsecure configs (pinned in the config): all at once and capped. Read one after
             // another inside the service, a few blocked servers took longer than the start timeout (MCI).
             withTimeoutOrNull(8_000) { coroutineScope { pool.map { async(Dispatchers.IO) { TlsPin.forServer(it) } }.awaitAll() } }
-            XrayVpnService.pending = pool
-            XrayVpnService.start(app)
-            XrayVpnService.awaitStarted()
-            engineUp = true
+            machine.exclusive { if (machine.isCurrent(epoch)) XrayVpnService.startAndWait(app, pool) }
+            // Superseded while starting (a disconnect, another attempt): that one owns the clean-up
+            if (!machine.isCurrent(epoch) ||
+                !machine.to(Machine.Phase.CONNECTED, "up") { _state.value = VpnState.Connected(first, System.currentTimeMillis(), pool.size) }) return false
             lastPool = pool
-            _state.value = VpnState.Connected(first, System.currentTimeMillis(), pool.size)
             if (pool.size > 1) log(R.string.log_connected_auto, pool.size, first.name) else log(R.string.log_connected, first.name)
             NetReport.add("Connected: ${first.name}" + if (pool.size > 1) " (auto, ${pool.size} servers)" else "")
             // For the home screen's "last successful connection" (server id and when)
             runCatching { Repository.writeExtra(LAST_OK, "${first.id}|${System.currentTimeMillis()}") }
+            runCatching { Repository.writeExtra(LAST_POOL, pool.joinToString(",") { it.id }) }
             startMonitors()
+            measureExit()
             true
         } catch (e: TimeoutCancellationException) {
             // The service didn't come up in time: a failure like any other, not a silent cancellation
             // (that left the screen on "Connecting…" for good, with nothing in the report)
             log(R.string.log_error, "VPN start timed out")
             NetReport.add("Connect failed (${first.name}): the VPN service didn't start within 25 s")
-            stopEngines()
-            _state.value = VpnState.Error("timeout")
-            false
+            failed("timeout")
         } catch (e: CancellationException) {
             // Stopped by the user (or replaced by a newer connect, which then owns the state): never leave "Connecting…"
-            if (gen == connectGen && _state.value is VpnState.Connecting) {
-                stopEngines()
-                _state.value = VpnState.Disconnected
+            if (machine.isCurrent(epoch) && machine.phase.value == Machine.Phase.CONNECTING) {
+                withContext(NonCancellable) { teardown(); if (machine.isCurrent(epoch)) move(VpnState.Disconnected, "cancelled") }
             }
             throw e
         } catch (e: Throwable) {
             log(R.string.log_error, e.message ?: e.javaClass.simpleName)
             NetReport.add("Connect failed (${first.name}): ${e.message ?: e.javaClass.simpleName}")
-            stopEngines()
-            _state.value = VpnState.Error(e.message ?: "error")
-            false
+            failed(e.message ?: "error")
         }
     }
 
@@ -207,53 +267,193 @@ object VpnController {
         return servers.filter { s -> WireGuardCore.keys(s).let { k -> k.none { it in used }.also { if (it) used += k } } }
     }
 
-    /** The system started the tunnel itself (always-on VPN): show it as connected and monitor it. */
-    fun onSystemStart(server: Server) {
-        if (_state.value is VpnState.Connected) return
-        engineUp = true
-        _state.value = VpnState.Connected(server, System.currentTimeMillis())
+    /** What Android's own start of the service connects to: the selected server, or after a kill what was connected. */
+    fun poolForSystemStart(restarted: Boolean): List<Server> {
+        val selected = listOfNotNull(Repository.selectedServer())
+        if (!restarted) return selected
+        val byId = Repository.servers.value.associateBy { it.id }
+        return runCatching { Repository.readExtra(LAST_POOL) }.getOrNull().orEmpty().split(',').mapNotNull { byId[it] }.ifEmpty { selected }
+    }
+
+    /** The system started the tunnel itself (always-on VPN, or after killing the app): show it as connected and monitor it. */
+    fun onSystemStart(pool: List<Server>) {
+        val server = pool.firstOrNull() ?: return
+        if (machine.phase.value != Machine.Phase.DISCONNECTED) return
+        machine.attempt("system") { _state.value = VpnState.Connecting(server) } ?: return
+        if (!machine.to(Machine.Phase.CONNECTED, "system") { _state.value = VpnState.Connected(server, System.currentTimeMillis(), pool.size) }) return
+        lastPool = pool
         log(R.string.log_connected, server.name)
         startMonitors()
+        measureExit()
     }
 
     /**
      * Wi-Fi <-> mobile data (or another operator): the tunnel's sockets belong to the old network, so
-     * reconnect with the same servers (in auto mode the balancer then re-measures them on the new one).
+     * reconnect with the same servers (in auto mode the balancer then re-measures them on the new one), and look
+     * for others if those don't answer there.
      */
     fun onNetworkChanged(from: String, to: String) {
+        // Waiting to reconnect after a drop: a new network is a good moment, no need to sit out the countdown
+        if (machine.running?.kind == "reconnect" && lastPool.isNotEmpty()) { reconnectPolicy.reset(); startReconnect(lastPool); return }
         if (_state.value !is VpnState.Connected || !Repository.settings.value.reconnectOnNetworkChange) return
         val pool = lastPool.ifEmpty { return }
-        networkJob?.cancel()
-        networkJob = scope.launch {
+        cancelSearch()
+        machine.begin("network") {
             delay(2000)   // let the new network settle (DHCP, DNS)
-            if (_state.value !is VpnState.Connected) return@launch
+            if (_state.value !is VpnState.Connected) return@begin
             log(R.string.log_network_changed, from, to)
-            cancelSearch()
-            connectPool(pool)
+            if (connectPool(pool) && Repository.settings.value.autoSwitch && !tunnelAnswers()) autoSwitch()
         }
     }
 
     /** Re-applies settings that live in the tunnel's config (routing, sharing, WARP exit) by reconnecting. */
     fun applyNow() {
-        if (_state.value !is VpnState.Connected || searchJob?.isActive == true) return
+        if (_state.value !is VpnState.Connected || busy()) return
         val pool = lastPool.ifEmpty { return }
-        connectJob?.cancel()
-        connectJob = scope.launch { connectPool(pool) }
+        machine.begin("apply") { connectPool(pool) }
     }
 
+    /**
+     * Disconnects: the screen says so at once, and taking the service down (up to a few seconds) runs behind it.
+     * A connect started meanwhile waits for it, so the two never overlap.
+     */
     fun disconnect() {
-        networkJob?.cancel()
+        val moved = machine.to(Machine.Phase.DISCONNECTING, "user") { _state.value = VpnState.Disconnected }
         monitorJob?.cancel()
         cancelSearch()
-        connectJob?.cancel()
+        reconnectPolicy.reset()
+        _traffic.value = Traffic()
+        clearLive()
+        if (!moved && machine.phase.value == Machine.Phase.DISCONNECTED) _state.value = VpnState.Disconnected
         scope.launch {
-            stopEngines()
+            try {
+                machine.exclusive {
+                    // Idle already: only leftovers to clear, and never a connection started since
+                    if (moved || machine.phase.value == Machine.Phase.DISCONNECTED) XrayVpnService.stopAndWait()
+                }
+            } finally {
+                if (moved) machine.to(Machine.Phase.DISCONNECTED, "user")
+            }
             Repository.persistUsage()
-            _state.value = VpnState.Disconnected
-            _traffic.value = Traffic()
-            log(R.string.log_disconnected)
+            if (moved) log(R.string.log_disconnected)
         }
     }
+
+    // ---------------- drops and reconnecting ----------------
+
+    /** The VPN service ended without being told to. Not a disconnect the user asked for: try to come back. */
+    fun onDropped() {
+        if (machine.phase.value != Machine.Phase.CONNECTED) return
+        scope.launch {
+            // An attempt under way (a switch) brings the service up again by itself
+            if (machine.phase.value != Machine.Phase.CONNECTED) return@launch
+            teardown()
+            if (!move(VpnState.Error("dropped"), "drop")) return@launch
+            log(R.string.log_dropped)
+            recover()
+        }
+    }
+
+    /** After a drop: the countdown to the next try, or a notification if the user turned that off. */
+    private fun recover() {
+        val pool = lastPool
+        if (Repository.settings.value.autoReconnect && pool.isNotEmpty()) startReconnect(pool) else notifyDropped()
+    }
+
+    private fun notifyDropped() = Alerts.show(app, Alerts.CONNECTION, app.getString(R.string.alert_dropped), app.getString(R.string.alert_dropped_body))
+
+    /** Tries again with growing waits, as the machine's activity: pressing connect or disconnect ends it. */
+    private fun startReconnect(pool: List<Server>) {
+        machine.begin("reconnect", onEnd = { _reconnect.value = null }) {
+            while (true) {
+                val wait = reconnectPolicy.next() ?: break
+                val n = reconnectPolicy.attempts
+                _reconnect.value = Reconnect(n, reconnectPolicy.maxAttempts, System.currentTimeMillis() + wait)
+                log(R.string.log_reconnect_in, n, reconnectPolicy.maxAttempts, wait / 1000)
+                delay(wait)
+                // The same servers twice, then whichever answers now
+                val ok = (if (n <= 2) connectPool(pool) else fastConnect(Repository.fastestCandidates())) && tunnelAnswers()
+                if (ok) {
+                    reconnectPolicy.reset()
+                    Alerts.show(app, Alerts.CONNECTION, app.getString(R.string.alert_reconnected), (state.value as? VpnState.Connected)?.server?.name.orEmpty())
+                    return@begin
+                }
+            }
+            reconnectPolicy.reset()
+            log(R.string.log_reconnect_gave_up)
+            dropDeadTunnel()
+            notifyDropped()
+        }
+    }
+
+    // ---------------- where traffic leaves (measured through the tunnel) ----------------
+
+    private val _exit = MutableStateFlow<ExitInfo?>(null)
+    /** The address the internet sees now; null while not connected or not measured. */
+    val exit: StateFlow<ExitInfo?> = _exit.asStateFlow()
+    private val _exitBusy = MutableStateFlow(false)
+    val exitBusy: StateFlow<Boolean> = _exitBusy.asStateFlow()
+    private var exitJob: Job? = null
+
+    /** Asks which address the internet sees, through the tunnel ([ExitProbe]). [force]: the user asked for it now. */
+    fun measureExit(force: Boolean = false) {
+        exitJob?.cancel()
+        _exit.value = null
+        _exitBusy.value = force || Repository.settings.value.exitCheck
+        if (!_exitBusy.value) return
+        exitJob = scope.launch(Dispatchers.IO) {
+            delay(1_500)
+            val info = runCatching { LocalRoutes.tunnel()?.let { ExitProbe.measure(LocalRoutes.via(okhttp3.OkHttpClient(), it)) } }.getOrNull()
+            // Cancelled: a newer measurement (or a disconnect) owns these now
+            if (!isActive) return@launch
+            _exitBusy.value = false
+            if (info == null || _state.value !is VpnState.Connected) return@launch
+            _exit.value = info
+            log(R.string.log_exit, listOfNotNull(info.ip, info.country, info.isp).joinToString(" • "))
+        }
+    }
+
+    // ---------------- server finder ----------------
+
+    /** What the finder measured for a server: real delay, then download speed for the best few, and the 0–100 score. */
+    data class Found(val ms: Long, val downKBps: Long? = null, val score: Int)
+    private val _found = MutableStateFlow<Map<String, Found>>(emptyMap())
+    val found: StateFlow<Map<String, Found>> = _found.asStateFlow()
+
+    /**
+     * The real delay of every server given, then the download speed of the [speedChecks] best, one after another
+     * (they would share the bandwidth otherwise). Results land as they come, all on one scale ([Score]).
+     */
+    fun runFinder(servers: List<Server>, speedChecks: Int = 6) {
+        // It must not push aside a connect or a reconnect under way
+        if (searching || servers.isEmpty()) return
+        _found.value = emptyMap()
+        machine.begin("finder") {
+            val rep = reporter()
+            try {
+                val results = Pinger.measureAll(servers, Repository.settings.value, real = true,
+                    onProgress = { d, t -> rep(SearchProgress(1, d, t)) },
+                    onResult = { r ->
+                        Repository.setPing(r.server.id, r.ms, r.kind)
+                        _found.update { it + (r.server.id to Found(r.ms, score = if (r.ms > 0) Score.of(latencyMs = r.ms.toDouble(), lossPct = 0.0) else 0)) }
+                    })
+                val top = results.filter { it.ms > 0 }.sortedBy { it.ms }.take(speedChecks).map { it.server }
+                val speeds = BatchTester.speeds(top, Repository.settings.value) { i, s -> rep(SearchProgress(2, i + 1, top.size, s.name)) }
+                _found.update { m ->
+                    m + speeds.mapNotNull { (id, sp) ->
+                        val f = m[id] ?: return@mapNotNull null
+                        val kbps = if (sp.ok) sp.kbps else 0L
+                        id to f.copy(downKBps = kbps, score = Score.of(latencyMs = f.ms.toDouble(), lossPct = 0.0, downKBps = kbps.toDouble()))
+                    }
+                }
+            } finally {
+                Repository.saveServers()
+                clearSearch()
+            }
+        }
+    }
+
+    fun stopFinder() { if (machine.running?.kind == "finder") cancelSearch() }
 
     /**
      * "Connect to fastest" within the chosen scope (all / a subscription / a group):
@@ -263,19 +463,65 @@ object VpnController {
      *  4. connect in auto mode with the best [AUTO_POOL] servers
      */
     fun connectFastest(onNone: () -> Unit = {}) {
-        if (searchJob?.isActive == true) return
-        searchJob = scope.launch {
-            if (!searchAndConnect(Repository.fastestCandidates())) onNone()
-        }
+        if (busy()) return
+        machine.begin("fastest") { if (!fastConnect(Repository.fastestCandidates())) onNone() }
     }
 
     /** "Switch server" (notification): the best other servers of the scope, as when the current one stops answering. */
     fun switchServer() {
-        if (searchJob?.isActive == true || state.value !is VpnState.Connected) return
-        searchJob = scope.launch { autoSwitch() }
+        if (searching || state.value !is VpnState.Connected) return
+        machine.begin("switch") { autoSwitch() }
     }
 
-    fun cancelSearch() { searchJob?.cancel(); _search.value = null; _emergency.value = 0 }
+    /**
+     * Stops whatever runs (a search, a reconnect countdown, a rescue) at once: its test cores stop with it, and what
+     * it still reports is ignored. A connection it was starting is undone.
+     */
+    fun cancelSearch() {
+        machine.cancelActivity()
+        backupJob?.cancel()
+        _search.value = null
+        _emergency.value = 0
+        _reconnect.value = null
+    }
+
+    /** Progress reports for the activity running the caller: dropped once that activity is cancelled or replaced. */
+    private fun reporter(): (SearchProgress) -> Unit {
+        val owner = machine.activity
+        return { p -> if (machine.isRunning(owner)) _search.value = p }
+    }
+
+    /** The search ended: clear its progress, unless another one has started meanwhile. */
+    private suspend fun clearSearch() {
+        val running = machine.running
+        if (running == null || running.isJob(currentCoroutineContext()[Job])) _search.value = null
+    }
+
+    /**
+     * Quick connect, fast: first the servers that did best on this network lately (and a few never tried, so new ones
+     * get their chance), a short test that stops at the first few answers, and connect to those. Only if none
+     * answers, the full search (firewall check, every server, speed tests).
+     */
+    private suspend fun fastConnect(candidates: List<Server>): Boolean {
+        val byId = Repository.servers.value.associateBy { it.id }
+        val list = candidates.mapNotNull { byId[it.id] }
+        val known = list.filter { it.score != null }.sortedBy { it.score }.take(QUICK_TRY)
+        if (known.isNotEmpty()) {
+            val rep = reporter()
+            val tried = known + list.filter { it.score == null }.shuffled().take(QUICK_NEW)
+            rep(SearchProgress(1, 0, tried.size))
+            val results = try { BatchTester.raw(tried, Repository.settings.value, enough = QUICK_ENOUGH) } catch (e: CancellationException) { clearSearch(); throw e }
+            results.forEach { Repository.setPing(it.server.id, it.ms, PingKind.REAL) }
+            Repository.saveServers()
+            val ok = results.filter { it.ms > 0 }.sortedBy { it.ms }.map { it.server }
+            if (ok.isNotEmpty()) {
+                rep(SearchProgress(3, ok.size, ok.size))
+                try { if (connectPool(ok.take(AUTO_POOL))) return true } finally { clearSearch() }
+            }
+            log(R.string.log_quick_miss)
+        }
+        return searchAndConnect(candidates)
+    }
 
     private val _emergency = MutableStateFlow(0)
     /** The running rescue's current step (1..[emergencySteps]), 0 = not running. */
@@ -304,10 +550,13 @@ object VpnController {
     fun connectNational(onDone: (Boolean) -> Unit = {}) = rescue(national = true, onDone)
 
     private fun rescue(national: Boolean, onDone: (Boolean) -> Unit) {
-        if (searchJob?.isActive == true) return
+        if (busy()) return
         _national.value = national
-        searchJob = scope.launch {
-            val ok = try { if (national) nationalSteps() else emergency() } finally { _emergency.value = 0; _search.value = null }
+        machine.begin(if (national) "national" else "emergency") {
+            val ok = try { if (national) nationalSteps() else emergency() } finally {
+                if (machine.running?.isJob(currentCoroutineContext()[Job]) != false) _emergency.value = 0
+                clearSearch()
+            }
             onDone(ok)
         }
     }
@@ -319,12 +568,11 @@ object VpnController {
     }
 
     /** Don't leave a tunnel that doesn't carry anything. */
-    private fun dropDeadTunnel() {
-        if (_state.value is VpnState.Connected) {
-            monitorJob?.cancel()
-            stopEngines()
-            _state.value = VpnState.Disconnected
-            _traffic.value = Traffic()
+    private suspend fun dropDeadTunnel() {
+        if (machine.phase.value == Machine.Phase.CONNECTED) {
+            val epoch = machine.epoch
+            teardown()
+            if (machine.isCurrent(epoch)) move(VpnState.Disconnected, "dead")
         }
     }
 
@@ -388,8 +636,8 @@ object VpnController {
         mode: Warp.Mode? = null, ipv6: Boolean? = null, fresh: Boolean = false, connect: Boolean = true,
         onDone: (WarpFailure?) -> Unit = {},
     ) {
-        if (searchJob?.isActive == true) return
-        searchJob = scope.launch {
+        if (busy()) return
+        machine.begin("warp") {
             val r = try {
                 // No mode asked (home button, widget): the battery saver tries plain WARP first, WARP in WARP if that fails
                 val saver = Repository.settings.value.batterySaver
@@ -397,7 +645,7 @@ object VpnController {
                 val r1 = warp(first, ipv6, fresh, connect)
                 // (an account that couldn't be made won't be made for WARP in WARP either)
                 if (mode == null && saver && (r1 == WarpFailure.NoEndpoint || r1 == WarpFailure.Connect)) warp(Warp.Mode.WARP_IN_WARP, ipv6, fresh, connect) else r1
-            } finally { _search.value = null }
+            } finally { clearSearch() }
             onDone(r)
         }
     }
@@ -407,11 +655,12 @@ object VpnController {
         { (it.wgOuter == null) == !Repository.settings.value.batterySaver }, { it.score ?: Long.MAX_VALUE }))
 
     private suspend fun warp(mode: Warp.Mode, ipv6: Boolean?, fresh: Boolean, connect: Boolean): WarpFailure? {
+        val rep = reporter()
         val saved = warpOrder(Repository.servers.value.filter { it.subscriptionId == Warp.SUB })
         if (saved.isNotEmpty() && !fresh) {
             // No waiting: up within a second or two; the balancer moves traffic off a dead one by itself
             if (connect && !connectLive(saved)) return WarpFailure.Connect
-            _search.value = null   // connected: the waiting popup closes, the check runs quietly
+            clearSearch()   // connected: the waiting popup closes, the check runs quietly
             // Servers sharing a key with the tunnel can't be tested beside it: the tunnel's own probe checks those
             val live = checkWarp(saved)
             if (!connect) {
@@ -426,11 +675,11 @@ object VpnController {
             }
             log(R.string.log_warp_all_dead)
         } else if (saved.isNotEmpty()) {
-            _search.value = SearchProgress(STAGE_WARP_CHECK, 0, saved.size)
+            rep(SearchProgress(STAGE_WARP_CHECK, 0, saved.size))
             checkWarp(saved)
         }
         val found = try {
-            Warp.create(mode, ipv6, Repository.settings.value) { st, d, t -> _search.value = SearchProgress(STAGE_WARP_CHECK + st, d, t) }
+            Warp.create(mode, ipv6, Repository.settings.value) { st, d, t -> rep(SearchProgress(STAGE_WARP_CHECK + st, d, t)) }
         } catch (e: CancellationException) {
             throw e
         } catch (e: Throwable) {
@@ -472,11 +721,12 @@ object VpnController {
 
     private suspend fun connectLive(live: List<Server>): Boolean {
         val pool = onePerKey(live).take(AUTO_POOL)
-        _search.value = SearchProgress(3, pool.size, pool.size)
+        reporter()(SearchProgress(3, pool.size, pool.size))
         return connectPool(pool)
     }
 
     const val LAST_OK = "last_ok"
+    private const val LAST_POOL = "last_pool"
 
     /** The last server that connected and when (epoch ms), if it is still saved. */
     fun lastSuccessful(): Pair<Server, Long>? = runCatching {
@@ -494,10 +744,12 @@ object VpnController {
     /** Sends the collected free-list results (at most once a day; the app is outside its own tunnel, so directly). */
     private suspend fun reportResults() = NetinoApi.reportResults(if (NetKey.current.startsWith("cell")) "cell" else "wifi")
 
-    private suspend fun searchAndConnect(candidates: List<Server>): Boolean = try {
+    private suspend fun searchAndConnect(candidates: List<Server>): Boolean = searchAndConnect(candidates, reporter())
+
+    private suspend fun searchAndConnect(candidates: List<Server>, rep: (SearchProgress) -> Unit): Boolean = try {
         // Stage 0: which way to Cloudflare this network's firewall allows (once per network, refreshed every few hours)
         if (CdnDetector.due(Repository.settings.value)) {
-            _search.value = SearchProgress(0, 0, 0)
+            rep(SearchProgress(0, 0, 0))
             CdnDetector.markCloudflare(candidates)
             val fresh = Repository.servers.value.associateBy { it.id }
             val r = CdnDetector.detect(candidates.mapNotNull { fresh[it.id] }, Repository.settings.value)
@@ -509,14 +761,14 @@ object VpnController {
                 else "Firewall check: none of the Cloudflare configs got through with any method")
         }
         val settings = Repository.settings.value
-        _search.value = SearchProgress(1, 0, candidates.size)
+        rep(SearchProgress(1, 0, candidates.size))
         // Hard limit: whatever finished by then is used, so a stuck test can never block the search
         val ok = java.util.concurrent.ConcurrentHashMap<String, Long>()
         val passed = try {
             withTimeoutOrNull(SEARCH_LIMIT_MS) {
                 Pinger.rank(
                     Repository.servers.value.associateBy { it.id }.let { m -> candidates.map { m[it.id] ?: it } }, settings,
-                    onStage = { st, d, t -> _search.value = SearchProgress(st, d, t) },
+                    onStage = { st, d, t -> rep(SearchProgress(st, d, t)) },
                     onResult = {
                         Repository.setPing(it.server.id, it.ms, it.kind); reportTestError(it)
                         if (it.ms > 0) ok[it.server.id] = it.ms
@@ -532,7 +784,7 @@ object VpnController {
             val byId = Repository.servers.value.associateBy { it.id }
             val ranked = passed.mapNotNull { byId[it.id] }.sortedBy { it.score ?: Long.MAX_VALUE }
             val top = ranked.take(SPEED_CHECKS)
-            val speeds = BatchTester.speeds(top, settings) { i, s -> _search.value = SearchProgress(2, i + 1, top.size, s.name) }
+            val speeds = BatchTester.speeds(top, settings) { i, s -> rep(SearchProgress(2, i + 1, top.size, s.name)) }
             top.forEach { s -> speeds[s.id]?.let { log(R.string.log_speed, s.name, it.kbps) } }
             // If the speed test itself couldn't run, don't punish the servers for it
             val fast = if (speeds.isEmpty()) top else top.filter { speeds[it.id]?.ok == true }
@@ -541,17 +793,12 @@ object VpnController {
                 log(R.string.log_speed_fallback, ranked.first().name)
                 ranked.take(1)
             }
-            _search.value = SearchProgress(3, pool.size, pool.size)
+            rep(SearchProgress(3, pool.size, pool.size))
             connectPool(pool)
         }
     } finally {
-        _search.value = null
+        clearSearch()
         scope.launch { reportResults() }
-    }
-
-    private fun stopEngines() {
-        if (XrayVpnService.isRunning || XrayCore.isRunning || engineUp) XrayVpnService.stop()
-        engineUp = false
     }
 
     // ---------------- traffic + health ----------------
@@ -566,15 +813,21 @@ object VpnController {
             }
 
             var (lastRx, lastTx) = counters()
-            val failures = AtomicInteger()
             var healthJob: Job? = null
             var stalled = 0
             val day = SimpleDateFormat("yyyy-MM-dd", Locale.US)
             var last = SystemClock.elapsedRealtime()
             var lastHealth = last
             var lastPersist = last
+            var lastCap = 0L
             var lastNotify = 0L
             var lastWidget = 0L
+            window.clear(); backups.clear(); backupsAt = 0
+            // Kept across reconnects: its cooldown is what stops hopping back and forth
+            Repository.settings.value.failoverMode.let { if (it != failoverMode) { failoverMode = it; failover = Failover.preset(it) } }
+            failover.reset()
+            _health.value = null
+            lastBackup = last - BACKUP_EVERY_MS + 30_000   // the first round 30 s after connecting
 
             while (isActive) {
                 // Screen off: nobody watches the speed, so wake up rarely (each wake-up costs battery)
@@ -594,6 +847,7 @@ object VpnController {
                 }
                 Repository.addUsage(day.format(Date()), dRx, dTx)
                 if (now - lastPersist >= 30_000) { lastPersist = now; Repository.persistUsage() }
+                if (now - lastCap >= 5_000) { lastCap = now; if (checkCap(day.format(Date()))) return@launch }
                 // Notification and widget only while someone can see them
                 if (screenOn && now - lastNotify >= 2000) { lastNotify = now; ConnectionNotifier.update(app, _state.value, _traffic.value) }
                 if (screenOn && now - lastWidget >= 5000) { lastWidget = now; runCatching { NetinoWidget.update(app) } }
@@ -606,30 +860,128 @@ object VpnController {
                 // ---- health check (through the tunnel's own probe inbound, so it follows the balancer) ----
                 // Each check wakes the mobile radio: with the screen off they're rare, the battery saver spaces them more
                 val st = Repository.settings.value
-                val every = st.healthIntervalSec.coerceAtLeast(5) * 1000L *
+                // (after a few failures in a row the regular pace is enough: there is probably no internet at all)
+                val failing = (_health.value?.lastFailed ?: 0) in 1..5
+                val every = if (failing && screenOn) RECHECK_MS else st.healthIntervalSec.coerceAtLeast(5) * 1000L *
                     (if (st.batterySaver) 2 else 1) * (if (screenOn) 1 else if (st.batterySaver) 12 else 4)
                 if ((stallCheck || now - lastHealth >= every) && healthJob?.isActive != true) {
                     lastHealth = now
-                    healthJob = launch(Dispatchers.IO) {
-                        val ep = XrayVpnService.probe
-                        val healthy = if (ep != null) SpeedProbe.delay(ep.port, ep.user, ep.pass, st.testUrl, tries = 1) > 0
-                        else XrayCore.measureRunning(st.testUrl) > 0
-                        val n = if (healthy) { failures.set(0); 0 } else failures.incrementAndGet()
-                        if (!healthy) log(R.string.log_health_fail, n)
-                        // A full re-test is the heaviest thing the app does (a core with dozens of servers, TLS handshakes,
-                        // speed tests): spaced out, and further each time it finds nothing better, so a network where
-                        // nothing works doesn't keep the CPU busy around the clock
-                        val gap = minOf(AUTO_SWITCH_GAP_MS shl autoSwitchMisses.coerceAtMost(4), 60 * 60_000L) * (if (ScreenState.on) 1 else 4)
-                        if (st.autoSwitch && n >= st.autoSwitchFailures && searchJob?.isActive != true &&
-                            SystemClock.elapsedRealtime() - lastAutoSwitch >= gap) {
-                            lastAutoSwitch = SystemClock.elapsedRealtime()
-                            failures.set(0)
-                            // Separate job: connecting restarts the monitors, which would cancel this one
-                            searchJob = scope.launch { autoSwitch() }
-                        }
-                    }
+                    healthJob = launch(Dispatchers.IO) { healthCheck() }
+                }
+                // ---- alternatives, measured ahead of time while someone uses the phone ----
+                if (st.autoSwitch && screenOn && now - lastBackup >= BACKUP_EVERY_MS * (if (st.batterySaver) 2 else 1)) probeBackups()
+            }
+        }
+    }
+
+    /** The user's data cap: warns at 80 % and 100 %, and disconnects there if asked to (true: it did). */
+    private fun checkCap(day: String): Boolean {
+        val s = Repository.settings.value
+        val (level, told) = DataCap.due(s, Repository.usage.value, day) ?: return false
+        Repository.updateSettings { it.copy(capNotified = told) }
+        val full = level >= DataCap.FULL
+        val off = full && s.capDisconnect
+        val title = app.getString(if (full) R.string.cap_alert_full else R.string.cap_alert_80)
+        logText(title)
+        Alerts.show(app, Alerts.CAP, title, app.getString(if (off) R.string.cap_alert_off_body else R.string.cap_alert_body))
+        if (off) disconnect()
+        return off
+    }
+
+    // ---------------- health and failover ----------------
+
+    private val window = HealthWindow()
+    @Volatile private var failover = Failover()
+    private var failoverMode = "balanced"
+    /** Alternatives measured while connected (server id → score, 0–100), so a switch needs no search first. */
+    private val backups = ConcurrentHashMap<String, Int>()
+    @Volatile private var backupsAt = 0L
+    @Volatile private var lastBackup = 0L
+    @Volatile private var backupJob: Job? = null
+
+    private val _health = MutableStateFlow<HealthWindow.Stats?>(null)
+    /** The live connection's quality from its recent checks; null while not connected. */
+    val health: StateFlow<HealthWindow.Stats?> = _health.asStateFlow()
+
+    /** Applies at once: the running connection's next check already follows it. */
+    fun setFailoverMode(mode: String) {
+        Repository.updateSettings { it.copy(failoverMode = mode) }
+        failoverMode = mode
+        failover = Failover.preset(mode)
+    }
+
+    /** One check through the live connection, then: stay, move to a measured alternative, or search. */
+    private suspend fun healthCheck() {
+        val st = Repository.settings.value
+        val ep = XrayVpnService.probe
+        val ms = if (ep != null) SpeedProbe.delay(ep.port, ep.user, ep.pass, st.testUrl, tries = 1) else XrayCore.measureRunning(st.testUrl)
+        // Disconnected or switching meanwhile: this says nothing about the connection
+        if (!currentCoroutineContext().isActive || _state.value !is VpnState.Connected) return
+        window.add(ms)
+        val stats = window.stats() ?: return
+        _health.value = stats
+        if (ms <= 0) log(R.string.log_health_fail, stats.lastFailed)
+        failover.observe(stats.score, ms <= 0)
+        if (!st.autoSwitch || searching) return
+        // First sign of trouble: know where to go by the time it is certain
+        val bad = ms <= 0 || stats.score < Failover.BAD_SCORE
+        if (bad && SystemClock.elapsedRealtime() - backupsAt > BACKUP_FRESH_MS) { probeBackups(); backupJob?.join() }
+        if (searching || _state.value !is VpnState.Connected) return
+
+        val dead = stats.lastFailed >= st.autoSwitchFailures.coerceAtLeast(2)
+        val current = (_state.value as? VpnState.Connected)?.server
+        val target = failover.decide(System.currentTimeMillis(), current?.id, stats.score, backups, dead)
+        val byId = Repository.servers.value.associateBy { it.id }
+        // A full re-test is the heaviest thing the app does (a core with dozens of servers, TLS handshakes, speed
+        // tests): spaced out, and further each time it finds nothing better, so a network where nothing works doesn't
+        // keep the CPU busy around the clock
+        val gap = minOf(AUTO_SWITCH_GAP_MS shl autoSwitchMisses.coerceAtMost(4), 60 * 60_000L) * (if (ScreenState.on) 1 else 4)
+        when {
+            target != null && byId[target] != null -> {
+                failover.switched(System.currentTimeMillis(), current?.id)
+                val pool = (listOf(target) + backups.entries.sortedByDescending { it.value }.map { it.key }.filter { it != target && it != current?.id })
+                    .mapNotNull { byId[it] }.take(AUTO_POOL)
+                log(R.string.log_quality_switch, stats.score, byId[target]!!.name, backups[target] ?: 0)
+                machine.begin("switch") {
+                    if (connectPool(pool) && tunnelAnswers()) notifySwitched() else autoSwitch()
                 }
             }
+            // Dead and nothing measured to go to: search
+            dead && (lastAutoSwitch == 0L || SystemClock.elapsedRealtime() - lastAutoSwitch >= gap) -> {
+                lastAutoSwitch = SystemClock.elapsedRealtime()
+                failover.switched(System.currentTimeMillis(), current?.id)
+                machine.begin("switch") { autoSwitch() }
+            }
+        }
+    }
+
+    private fun notifySwitched() = (state.value as? VpnState.Connected)?.server?.let {
+        log(R.string.log_auto_switch, it.name)
+        Alerts.show(app, Alerts.CONNECTION, app.getString(R.string.alert_switched), it.name)
+    }
+
+    /**
+     * The alternatives: one real delay of the best-known servers of the scope that aren't in use, scored. When the
+     * live connection fails, where to go is already known.
+     */
+    private fun probeBackups() {
+        if (backupJob?.isActive == true || searching) return
+        lastBackup = SystemClock.elapsedRealtime()
+        val inUse = lastPool.mapTo(mutableSetOf()) { it.id }
+        val candidates = Repository.fastestCandidates().filter { it.id !in inUse && it.subscriptionId != Warp.SUB }
+            .sortedBy { it.score ?: Long.MAX_VALUE }.take(BACKUP_PROBES)
+        if (candidates.isEmpty()) return
+        backupJob = scope.launch(Dispatchers.IO) {
+            val results = BatchTester.raw(candidates, Repository.settings.value)
+            if (_state.value !is VpnState.Connected) return@launch
+            // None answers: more likely this network than all of them, so their history stays clean
+            val any = results.any { it.ms > 0 }
+            backups.clear()
+            results.forEach { r ->
+                if (any) Repository.setPing(r.server.id, r.ms, PingKind.REAL)
+                if (r.ms > 0) backups[r.server.id] = Score.of(latencyMs = r.ms.toDouble(), lossPct = 0.0)
+            }
+            backupsAt = SystemClock.elapsedRealtime()
         }
     }
 
@@ -646,11 +998,16 @@ object VpnController {
             .sortedBy { it.score ?: Long.MAX_VALUE }.take(AUTO_SWITCH_CANDIDATES)
         if (searchAndConnect(pool)) {
             autoSwitchMisses = 0
-            (state.value as? VpnState.Connected)?.server?.let { log(R.string.log_auto_switch, it.name) }
+            notifySwitched()
         } else {
             autoSwitchMisses++
             log(R.string.log_no_better)
-            startMonitors()
+            // The old connection is still up: keep watching it. Lost while switching: try to come back.
+            when (machine.phase.value) {
+                Machine.Phase.CONNECTED -> startMonitors()
+                Machine.Phase.DISCONNECTED -> recover()
+                else -> {}
+            }
         }
     }
 }

@@ -1,4 +1,4 @@
-package com.netino.desktop.vpn
+package com.netino.vpn.core
 
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.delay
@@ -36,6 +36,17 @@ class MachineTest {
         val second = m.epoch
         m.to(Machine.Phase.DISCONNECTED)
         assertNotEquals(second, m.epoch, "coming to rest ends the attempt")
+    }
+
+    @Test fun aNewAttemptSupersedesTheOneRunning() = runBlocking {
+        val m = Machine(this)
+        val first = m.attempt()!!
+        val second = m.attempt()!!
+        assertFalse(m.isCurrent(first), "the first attempt neither reports nor cleans up any more")
+        assertTrue(m.isCurrent(second))
+        assertEquals(Machine.Phase.CONNECTING, m.phase.value)
+        m.to(Machine.Phase.DISCONNECTING)
+        assertNull(m.attempt(), "not while a disconnect is under way")
     }
 
     @Test fun oneActivityAtATime() = runBlocking {

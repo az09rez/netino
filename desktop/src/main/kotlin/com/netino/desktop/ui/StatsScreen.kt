@@ -67,6 +67,7 @@ fun StatsScreen() {
                 Tile(label, list.sumOf { it.rx }, list.sumOf { it.tx }, Modifier.weight(1f))
             }
         }
+        CapCard(usage)
         Columns(
             { Chart(last30) },
             { Daily(last30.takeLast(7).reversed(), today) },

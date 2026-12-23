@@ -79,6 +79,7 @@ import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -156,6 +157,8 @@ fun HomeScreen(
     val selected = servers.firstOrNull { it.id == settings.selectedServerId } ?: servers.firstOrNull()
     var picker by remember { mutableStateOf(false) }
     var emergencyOpen by remember { mutableStateOf(false) }
+    var finder by rememberSaveable { mutableStateOf(false) }
+    val reconnect by VpnController.reconnect.collectAsStateWithLifecycle()
 
     // Size: small screens and large text get a smaller button so the rest stays visible
     val fontScale = LocalDensity.current.fontScale
@@ -175,7 +178,8 @@ fun HomeScreen(
 
     val look = when {
         search != null -> ConnectLook.SEARCHING
-        state is VpnState.Connecting -> ConnectLook.CONNECTING
+        // Waiting to reconnect counts as connecting: the button then stops it
+        state is VpnState.Connecting || reconnect != null -> ConnectLook.CONNECTING
         state is VpnState.Connected -> ConnectLook.CONNECTED
         state is VpnState.Error -> ConnectLook.ERROR
         else -> ConnectLook.OFF
@@ -195,9 +199,11 @@ fun HomeScreen(
                 runCatching { ctx.startActivity(Intent(Settings.ACTION_VPN_SETTINGS)) }
             }
 
+            ReconnectBanner()
+
             Hero(look, state, search, size, empty, killed, onToggle)
 
-            if (state is VpnState.Connected) TrafficCard(traffic)
+            if (state is VpnState.Connected) { TrafficCard(traffic); ExitCard() }
 
             if (!empty) {
                 val connected = state as? VpnState.Connected
@@ -220,9 +226,9 @@ fun HomeScreen(
                 last?.let { (server, time) -> LastConnectionCard(server, time) { onPick(server) } }
             }
 
-            if (!empty && search == null && state !is VpnState.Connected && state !is VpnState.Connecting) {
+            if (!empty && search == null && reconnect == null && state !is VpnState.Connected && state !is VpnState.Connecting) {
                 Actions(errorFirst = state is VpnState.Error, scopeKey = settings.fastestScope, onFastest = onFastest, onWarp = onWarp,
-                    onEmergency = { emergencyOpen = true })
+                    onFinder = { finder = true }, onEmergency = { emergencyOpen = true })
             }
 
             if (empty) EmptyCards(onAddServer, onWarp, onGuide)
@@ -245,6 +251,8 @@ fun HomeScreen(
         onStart = onEmergency,
         onClose = { emergencyOpen = false },
     )
+
+    if (finder) FinderSheet(onPick = { finder = false; onPick(it) }, onDismiss = { finder = false })
 
     if (picker) ServerPickerSheet(
         scope = settings.fastestScope,
@@ -488,7 +496,7 @@ private fun LastConnectionCard(server: Server, time: Long, onReconnect: () -> Un
  * thing to try and swaps with it. Emergency mode is an underlined text button under them.
  */
 @Composable
-private fun Actions(errorFirst: Boolean, scopeKey: String, onFastest: () -> Unit, onWarp: () -> Unit, onEmergency: () -> Unit) {
+private fun Actions(errorFirst: Boolean, scopeKey: String, onFastest: () -> Unit, onWarp: () -> Unit, onFinder: () -> Unit, onEmergency: () -> Unit) {
     val cs = MaterialTheme.colorScheme
     val filled = ButtonDefaults.buttonColors(containerColor = cs.primary, contentColor = cs.onPrimary)
     val tonal = ButtonDefaults.buttonColors(containerColor = cs.primaryContainer, contentColor = cs.onPrimaryContainer)
@@ -508,6 +516,11 @@ private fun Actions(errorFirst: Boolean, scopeKey: String, onFastest: () -> Unit
             Icon(Icons.Outlined.Bolt, null)
             Spacer(Modifier.width(8.dp))
             Text(stringResource(R.string.warp_home), style = MaterialTheme.typography.labelLarge.copy(fontSize = 16.sp))
+        }
+        TextButton(onClick = onFinder, modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp)) {
+            Icon(Icons.Outlined.Search, null, Modifier.size(20.dp))
+            Spacer(Modifier.width(8.dp))
+            Text(stringResource(R.string.finder), style = MaterialTheme.typography.bodyMedium)
         }
         TextButton(onClick = onEmergency, modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp)) {
             Text(stringResource(R.string.emergency_button), style = MaterialTheme.typography.bodyMedium.copy(textDecoration = TextDecoration.Underline),
@@ -720,8 +733,8 @@ private fun UpdateBadge() {
         AlertDialog(
             onDismissRequest = { ask = null },
             icon = { Icon(Icons.Outlined.SystemUpdate, null) },
-            title = { Text(stringResource(R.string.update_title, r.version)) },
-            text = { Text(stringResource(R.string.update_body)) },
+            title = { Text(stringResource(if (r.beta) R.string.update_title_beta else R.string.update_title, r.version)) },
+            text = { Text((if (r.beta) stringResource(R.string.update_beta_note) + "\n\n" else "") + stringResource(R.string.update_body)) },
             confirmButton = {
                 Button(onClick = { ask = null; scope.launch { Updater.downloadAndInstall(ctx.applicationContext, r) } }) {
                     Text(stringResource(R.string.update_now))
@@ -833,7 +846,7 @@ fun ServerPickerSheet(scope: String, selectedId: String?, onPick: (Server) -> Un
 }
 
 @Composable
-private fun scopeOptions(subs: List<com.netino.vpn.data.Subscription>, groups: List<com.netino.vpn.data.ServerGroup>) = buildList {
+internal fun scopeOptions(subs: List<com.netino.vpn.data.Subscription>, groups: List<com.netino.vpn.data.ServerGroup>) = buildList {
     add("all" to stringResource(R.string.scope_all))
     add("manual" to stringResource(R.string.manual_servers))
     subs.forEach { add("sub:${it.id}" to if (it.builtIn) stringResource(R.string.builtin_sub) else it.name) }

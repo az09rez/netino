@@ -171,6 +171,9 @@ object NetKey {
     @Volatile var current: String = "other"
 }
 
+/** The period a data cap counts over (days and months of the Gregorian calendar, as on the usage page). */
+enum class CapPeriod { OFF, DAY, MONTH }
+
 /** Which traffic leaves through WARP (see [AppSettings.warpExit]): none, the sites that refuse server IPs, or all. */
 enum class WarpExit { OFF, SITES, ALL }
 
@@ -266,6 +269,20 @@ data class AppSettings(
     val quietTo: Int = 7 * 60,
     /** Send anonymous results of the free list (which configs got through on this ISP); null = not asked yet. */
     val shareResults: Boolean? = null,
+    /** Offer test versions (GitHub pre-releases) too; off: only versions that were tried first. */
+    val betaUpdates: Boolean = false,
+    /** How readily auto-switch moves to a better server: "calm", "balanced" or "quick" (see Failover). */
+    val failoverMode: String = "balanced",
+    /** Reconnect by itself after the connection drops (not after the user disconnects). */
+    val autoReconnect: Boolean = true,
+    /** After connecting, ask an echo service through the tunnel which address it sees. */
+    val exitCheck: Boolean = true,
+    /** Data cap: its period, size (MB), and whether reaching it disconnects (see DataCap). */
+    val capPeriod: CapPeriod = CapPeriod.OFF,
+    val capMb: Long = 1024,
+    val capDisconnect: Boolean = false,
+    /** Last cap warning given: "<period key>:<level>", so each is given once per period. */
+    val capNotified: String = "",
 ) {
     /** CDN method on the current network. */
     val cdnMethod: CdnMethod get() = cdnForced ?: cdnByNet[NetKey.current] ?: CdnMethod.PLAIN

@@ -86,6 +86,7 @@ import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -174,6 +175,8 @@ fun ServersScreen(modifier: Modifier, onPick: (Server) -> Unit, onAdd: () -> Uni
     var groupToDelete by remember { mutableStateOf<ServerGroup?>(null) }
     var sortMenu by remember { mutableStateOf(false) }
     var testMenu by remember { mutableStateOf(false) }
+    var finder by rememberSaveable { mutableStateOf(false) }
+    if (finder) FinderSheet(onPick = { finder = false; onConnect(it) }, onDismiss = { finder = false })
 
     // A deleted server is only hidden for a few seconds, so "undo" can bring it back untouched
     // (deleting for real also unregisters WARP accounts, which can't be undone).
@@ -276,6 +279,7 @@ fun ServersScreen(modifier: Modifier, onPick: (Server) -> Unit, onAdd: () -> Uni
                     DropdownMenu(testMenu, onDismissRequest = { testMenu = false }, shape = MaterialTheme.shapes.medium) {
                         MenuItem(R.string.test_real, Icons.Outlined.Speed) { testMenu = false; test(true) }
                         MenuItem(R.string.test_quick, Icons.Outlined.NetworkPing) { testMenu = false; test(false) }
+                        MenuItem(R.string.finder, Icons.Outlined.Search) { testMenu = false; finder = true }
                     }
                 }
                 Surface(onClick = onAdd, shape = RoundedCornerShape(16.dp), color = cs.primaryContainer, contentColor = cs.onPrimaryContainer,

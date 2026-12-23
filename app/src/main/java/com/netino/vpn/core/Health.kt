@@ -1,4 +1,4 @@
-package com.netino.desktop.vpn
+package com.netino.vpn.core
 
 /**
  * Connection quality, measured rather than guessed, and the decision to move to another server. All pure: the

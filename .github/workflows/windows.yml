@@ -102,4 +102,6 @@ jobs:
           # Notes: this version's section of the README ("## تغییرات ویندوز <version>")
           awk -v h="## تغییرات ویندوز $VERSION" 'index($0, h) == 1 { on = 1; next } on && /^## / { exit } on' README.md > notes.md
           [ -s notes.md ] || echo "Netino for Windows $VERSION" > notes.md
-          gh release create "$tag" dist/* --target "$GITHUB_SHA" --title "Netino for Windows $VERSION" --notes-file notes.md
+          # `val betaRelease = true` in desktop/build.gradle.kts: a pre-release (see build.yml)
+          beta=$(grep -q '^val betaRelease = true' desktop/build.gradle.kts && echo --prerelease || true)
+          gh release create "$tag" dist/* --target "$GITHUB_SHA" --title "Netino for Windows $VERSION" $beta --notes-file notes.md
