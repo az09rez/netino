@@ -62,7 +62,14 @@ dependencies {
     testImplementation(kotlin("test"))
 }
 
-tasks.test { useJUnitPlatform() }
+tasks.test {
+    useJUnitPlatform()
+    // XrayConfigTest runs the configs the apps build through the real Xray (the pinned one; CI also tries the newest)
+    dependsOn("fetchXray")
+    val pinned = layout.buildDirectory.file(if (System.getProperty("os.name").startsWith("Windows")) "xray/windows/xray.exe" else "xray/linux/xray").get().asFile.path
+    systemProperty("netino.xray", System.getenv("NETINO_TEST_XRAY") ?: pinned)
+    inputs.property("xray", System.getenv("NETINO_TEST_XRAY") ?: "pinned")
+}
 
 // Xray-core for this system (xray.exe / xray, without the geo files), from its official release, verified by SHA-256
 val xrayZip = if (linuxBuild) Triple(

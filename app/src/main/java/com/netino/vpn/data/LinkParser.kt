@@ -17,11 +17,12 @@ object LinkParser {
     /** Parse anything the user pasted or a subscription returned. Unknown lines are skipped. */
     fun parseMany(input: String, subscriptionId: String? = null): List<Server> {
         val text = input.trim().removePrefix("\uFEFF")
-        if (JsonConfigParser.looksLikeJson(text)) return JsonConfigParser.parse(text, subscriptionId)
-        if (ClashParser.looksLikeClash(text)) return ClashParser.parse(text, subscriptionId)
-        if (text.contains("[Interface]", ignoreCase = true)) {
+        // Before JSON: a WireGuard config starts with "[" as well
+        if (Regex("""(?im)^\s*\[Interface]\s*$""").containsMatchIn(text)) {
             return listOfNotNull(parseWireGuardConf(text, subscriptionId = subscriptionId))
         }
+        if (JsonConfigParser.looksLikeJson(text)) return JsonConfigParser.parse(text, subscriptionId)
+        if (ClashParser.looksLikeClash(text)) return ClashParser.parse(text, subscriptionId)
         val body = if (!text.contains("://")) decodeBase64(text) ?: text else text
         // base64 subscriptions can also wrap a JSON array
         if (body !== text && JsonConfigParser.looksLikeJson(body)) return JsonConfigParser.parse(body, subscriptionId)
@@ -116,11 +117,14 @@ object LinkParser {
     private fun parseShadowsocks(link: String): Server? {
         val raw = link.removePrefix("ss://")
         val name = raw.substringAfter('#', "").urlDecode()
-        var main = raw.substringBefore('#').substringBefore('?')
+        // Plugins (obfs, v2ray-plugin) aren't supported by Xray's Shadowsocks: such a server could never connect
+        if (Regex("[?&]plugin=").containsMatchIn(raw.substringBefore('#'))) return null
+        var main = raw.substringBefore('#').substringBefore('?').trimEnd('/')
         if (!main.contains('@')) main = decodeBase64(main) ?: return null   // legacy: whole thing encoded
         val userInfo = main.substringBeforeLast('@')
         val hostPort = main.substringAfterLast('@')
-        val creds = if (userInfo.contains(':')) userInfo.urlDecode() else decodeBase64(userInfo) ?: return null
+        val creds = if (userInfo.contains(':')) userInfo.urlDecode() else decodeBase64(userInfo.urlDecode()) ?: return null
+        if (!creds.contains(':')) return null
         val (host, port) = splitHostPort(hostPort) ?: return null
         return Server(
             name = name.ifBlank { host },

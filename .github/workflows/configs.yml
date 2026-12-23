@@ -66,3 +66,19 @@ jobs:
             commit -qm "Built-in configs ($MODE, $(date -u '+%Y-%m-%d %H:%M UTC'))"
           git push -qf "https://x-access-token:${GH_TOKEN}@github.com/${GITHUB_REPOSITORY}.git" configs
           echo "Published $(wc -l < sub_plain.txt) configs" >> "$GITHUB_STEP_SUMMARY"
+
+  # Three failed runs in a row on main open an issue (GitHub e-mails it to the owner); the next good run closes it
+  alert:
+    needs: update
+    if: always() && github.ref == 'refs/heads/main' && needs.update.result != 'cancelled'
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      actions: read
+      issues: write
+    steps:
+      - uses: actions/checkout@v4
+      - env:
+          GH_TOKEN: ${{ github.token }}
+          RESULT: ${{ needs.update.result }}
+        run: python3 tools/collector/alert.py

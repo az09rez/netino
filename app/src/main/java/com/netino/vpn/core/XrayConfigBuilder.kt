@@ -425,42 +425,42 @@ object XrayConfigBuilder {
             }) else server0
         val x = server.xray ?: XrayOutbound()
         when (server.protocol) {
+            // Flat "settings" (address, port and the user's fields side by side): Xray 26.12.22 removed the nested
+            // vnext[] / servers[] layout, and 26.9.30 already takes the flat one. XrayConfigTest checks both.
             Protocol.VMESS -> {
                 put("protocol", "vmess")
-                putJsonObject("settings") { putJsonArray("vnext") { addJsonObject {
+                putJsonObject("settings") {
                     put("address", server.address); put("port", server.port)
-                    putJsonArray("users") { addJsonObject { put("id", x.uuid); put("alterId", x.alterId); put("security", x.method.ifBlank { "auto" }); put("level", 8) } }
-                } } }
+                    put("id", x.uuid); put("security", x.method.ifBlank { "auto" }); put("level", 8)
+                }
             }
             Protocol.VLESS -> {
                 put("protocol", "vless")
-                putJsonObject("settings") { putJsonArray("vnext") { addJsonObject {
+                putJsonObject("settings") {
                     put("address", server.address); put("port", server.port)
-                    putJsonArray("users") { addJsonObject {
-                        put("id", x.uuid); put("encryption", x.encryption.ifBlank { "none" }); put("level", 8)
-                        if (x.flow.isNotBlank()) put("flow", x.flow)
-                    } }
-                } } }
+                    put("id", x.uuid); put("encryption", x.encryption.ifBlank { "none" }); put("level", 8)
+                    if (x.flow.isNotBlank()) put("flow", x.flow)
+                }
             }
             Protocol.TROJAN -> {
                 put("protocol", "trojan")
-                putJsonObject("settings") { putJsonArray("servers") { addJsonObject {
+                // No "flow": Xray dropped it for Trojan and refuses the config when it is there
+                putJsonObject("settings") {
                     put("address", server.address); put("port", server.port); put("password", x.uuid); put("level", 8)
-                    if (x.flow.isNotBlank()) put("flow", x.flow)
-                } } }
+                }
             }
             Protocol.SHADOWSOCKS -> {
                 put("protocol", "shadowsocks")
-                putJsonObject("settings") { putJsonArray("servers") { addJsonObject {
+                putJsonObject("settings") {
                     put("address", server.address); put("port", server.port); put("method", x.method); put("password", x.uuid); put("level", 8)
-                } } }
+                }
             }
             Protocol.SOCKS -> {
                 put("protocol", "socks")
-                putJsonObject("settings") { putJsonArray("servers") { addJsonObject {
+                putJsonObject("settings") {
                     put("address", server.address); put("port", server.port)
-                    if (x.user.isNotBlank()) putJsonArray("users") { addJsonObject { put("user", x.user); put("pass", x.uuid) } }
-                } } }
+                    if (x.user.isNotBlank()) { put("user", x.user); put("pass", x.uuid) }
+                }
             }
             Protocol.HYSTERIA2 -> {
                 // Requires an Xray core with the hysteria outbound (Xray-core 25.x+ builds of libv2ray).

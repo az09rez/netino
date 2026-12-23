@@ -1,0 +1,341 @@
+#!/usr/bin/env python3
+"""
+Drives the real (release) app on an Android emulator, as a user would: introduction, adding servers, connecting,
+traffic, switching, disconnecting, cancelling, a dead server, Android killing the app, and every screen in both
+languages. Servers are Xray on this machine (10.0.2.2 from the emulator), whose log shows what really went through.
+
+  apptest.py <app.apk> <xray> <output folder>
+
+Prints PASS / FAIL per step; each step ends with a screenshot in the output folder.
+"""
+import json
+import re
+import subprocess
+import sys
+import time
+import traceback
+import urllib.parse
+import xml.etree.ElementTree as ET
+from pathlib import Path
+
+import uiautomator2 as u2
+
+APK, XRAY, OUT = Path(sys.argv[1]), sys.argv[2], Path(sys.argv[3])
+PKG = "com.netino.vpn"
+UUID = "b831381d-6324-4d53-ad4f-8cda48b30811"
+RES = Path(__file__).resolve().parents[2] / "app/src/main/res"
+OUT.mkdir(parents=True, exist_ok=True)
+ACCESS = OUT / "xray-access.log"
+results = []
+
+
+def sh(cmd, timeout=30):
+    r = subprocess.run(["adb", "shell", cmd], capture_output=True, text=True, timeout=timeout, errors="replace")
+    return (r.stdout + r.stderr).strip()
+
+
+def strings(folder):
+    out = {}
+    for e in ET.parse(RES / folder / "strings.xml").getroot().iter("string"):
+        out[e.get("name")] = "".join(e.itertext()).replace("\\'", "'").replace("\\n", "\n")
+    return out
+
+
+TEXT = {"en": strings("values"), "fa": strings("values-fa")}
+lang = "en"
+
+
+def t(key):
+    return TEXT[lang][key]
+
+
+def until(what, cond, timeout=30, every=0.5):
+    end = time.time() + timeout
+    while True:
+        v = cond()
+        if v:
+            return v
+        if time.time() > end:
+            raise AssertionError(f"{what}: not within {timeout} s")
+        time.sleep(every)
+
+
+def tap(text=None, desc=None, timeout=15):
+    sel = d(text=text) if text else d(description=desc)
+    if not sel.wait(timeout=timeout):
+        raise AssertionError(f"nothing to tap: {text or desc}")
+    sel.click()
+
+
+def shot(name):
+    d.screenshot(str(OUT / f"{len(list(OUT.glob('*.png'))) + 1:02d}-{re.sub('[^A-Za-z0-9]+', '-', name)}.png"))
+
+
+def step(name):
+    """Runs a step; a failure is recorded and the next ones still run."""
+    def wrap(fn):
+        start = time.time()
+        try:
+            detail = fn() or ""
+            results.append((True, name, detail))
+        except Exception as e:
+            if not isinstance(e, AssertionError):
+                traceback.print_exc()
+            results.append((False, name, f"{e.__class__.__name__}: {e}"))
+        ok, _, detail = results[-1]
+        print(f"{'PASS' if ok else 'FAIL'} {name} ({time.time() - start:.0f} s): {detail}", flush=True)
+        try:
+            shot(name)
+            if not ok:
+                (OUT / f"screen-{re.sub('[^A-Za-z0-9]+', '-', name)}.xml").write_text(d.dump_hierarchy())
+        except Exception as e:
+            print(f"  no screenshot: {e}", flush=True)
+        return fn
+    return wrap
+
+
+# ---------------------------------------------------------------- the servers (Xray on this machine)
+
+def start_xray():
+    def inbound(tag, port, proto):
+        return {"tag": tag, "listen": "0.0.0.0", "port": port, "protocol": proto,
+                "settings": {"clients": [{"id": UUID}], **({"decryption": "none"} if proto == "vless" else {})}}
+    cfg = {"log": {"loglevel": "warning", "access": str(ACCESS)},
+           "inbounds": [inbound("one", 10001, "vless"), inbound("two", 10002, "vmess")],
+           "outbounds": [{"protocol": "freedom", "settings": {"domainStrategy": "UseIPv4"}}]}
+    path = OUT / "xray-server.json"
+    path.write_text(json.dumps(cfg))
+    return subprocess.Popen([XRAY, "run", "-c", str(path)], stdout=open(OUT / "xray-server.log", "w"), stderr=subprocess.STDOUT)
+
+
+def vless(name, port):
+    return f"vless://{UUID}@10.0.2.2:{port}?type=tcp&security=none#{urllib.parse.quote(name)}"
+
+
+def add(link):
+    sh(f"am start -n {PKG}/.ui.MainActivity -a android.intent.action.SEND -t text/plain --es android.intent.extra.TEXT '{link}'")
+    time.sleep(2)
+
+
+def seen(tag, target):
+    """Connections to [target] that went through server [tag]."""
+    text = ACCESS.read_text(errors="replace") if ACCESS.exists() else ""
+    return sum(1 for l in text.splitlines() if f"[{tag} " in l and target in l)
+
+
+def vpn_up():
+    return "VPN CONNECTED" in sh("dumpsys connectivity") or "type: VPN" in sh("dumpsys connectivity | grep -i 'type: vpn'")
+
+
+def fetch(host="connectivitycheck.gstatic.com"):
+    """An HTTP request by another app (the shell), so it goes wherever the phone's traffic goes."""
+    out = sh(f"printf 'GET /generate_204 HTTP/1.1\\r\\nHost: {host}\\r\\nConnection: close\\r\\n\\r\\n' | nc -w 10 {host} 80", timeout=40)
+    return out.splitlines()[0].strip() if out else ""
+
+
+def traffic(tag):
+    """Traffic gets through, and through server [tag]."""
+    before = seen(tag, "1.1.1.1:80")
+    # By name (DNS inside the tunnel), then by address (easy to find in the server's log)
+    until("a page through the tunnel", lambda: "204" in fetch(), 40)
+    fetch("1.1.1.1")
+    until(f"the request in server '{tag}' log", lambda: seen(tag, "1.1.1.1:80") > before, 15)
+
+
+def connected(timeout=45):
+    until("the app says it is connected", lambda: d(text=t("status_connected")).exists, timeout)
+    until("Android has the VPN", vpn_up, 10)
+
+
+def off(timeout=15):
+    until("the app says it is off", lambda: d(text=t("status_disconnected")).exists, timeout)
+    until("the VPN is gone", lambda: not vpn_up(), 12)
+
+
+def home():
+    tap(text=t("tab_home"))
+
+
+def pick(name):
+    """Servers tab, then the server's row: selects it, or switches to it while connected."""
+    tap(text=t("tab_servers"))
+    for _ in range(6):
+        if d(text=name).wait(timeout=3):
+            break
+        d.swipe_ext("up", 0.6)
+    tap(text=name)
+    home()
+
+
+# ---------------------------------------------------------------- the run
+
+xray = start_xray()
+subprocess.run(["adb", "install", "-r", str(APK)], check=True)
+sh(f"appops set {PKG} ACTIVATE_VPN allow")
+sh(f"pm grant {PKG} android.permission.POST_NOTIFICATIONS")
+sh("logcat -c")
+d = u2.connect()
+d.jsonrpc.setConfigurator({"waitForIdleTimeout": 0, "waitForSelectorTimeout": 0})
+
+
+@step("introduction")
+def _():
+    sh(f"am start -n {PKG}/.ui.MainActivity")
+    assert d(text=t("intro_skip")).wait(timeout=60), "the introduction didn't open"
+    shot("welcome")
+    tap(text=t("intro_skip"))
+    tap(text=t("intro_start"))
+    assert d(text=t("tab_servers")).wait(timeout=15), "the home screen didn't open"
+
+
+@step("add servers")
+def _():
+    add(vless("CI one", 10001))
+    vm = json.dumps({"v": "2", "ps": "CI two", "add": "10.0.2.2", "port": "10002", "id": UUID, "aid": "0", "scy": "auto", "net": "tcp", "tls": ""})
+    import base64
+    add("vmess://" + base64.b64encode(vm.encode()).decode())
+    add(vless("CI dead", 9))
+    pick("CI one")
+    assert d(text="CI one").wait(timeout=5), "the chosen server isn't on the home screen"
+
+
+@step("connect")
+def _():
+    tap(desc=t("cd_connect"))
+    connected()
+    traffic("one")
+
+
+@step("exit address and quality")
+def _():
+    until("the exit address card", lambda: d(text=t("exit_title")).exists, 10)
+    until("the address", lambda: d(textMatches=r"\d+\.\d+\.\d+\.\d+|[0-9a-f:]{6,}").exists, 40)
+    return d(textMatches=r"\d+\.\d+\.\d+\.\d+|[0-9a-f:]{6,}").get_text()[:4] + "…"
+
+
+@step("switch server while connected")
+def _():
+    pick("CI two")
+    connected()
+    traffic("two")
+
+
+@step("disconnect")
+def _():
+    tap(desc=t("cd_disconnect"))
+    off()
+    before = len(ACCESS.read_text().splitlines())
+    assert "204" in fetch(), "no internet after disconnecting"
+    assert len(ACCESS.read_text().splitlines()) == before, "traffic still went to the server"
+
+
+@step("cancel right after connecting")
+def _():
+    for _ in range(3):
+        tap(desc=t("cd_connect"))
+        tap(desc=t("cd_disconnect"), timeout=5)
+        until("off after one tap", lambda: d(text=t("status_disconnected")).exists, 5)
+    time.sleep(6)
+    off(1)
+
+
+@step("cancel a search")
+def _():
+    tap(text=t("fastest_connect"))
+    tap(desc=t("cd_disconnect"), timeout=5)
+    until("off after one tap", lambda: d(text=t("status_disconnected")).exists, 5)
+    time.sleep(6)
+    off(1)
+
+
+@step("reconnect right after disconnecting")
+def _():
+    pick("CI one")
+    for _ in range(2):
+        tap(desc=t("cd_connect"))
+        connected()
+        tap(desc=t("cd_disconnect"))
+    tap(desc=t("cd_connect"))
+    connected()
+    traffic("one")
+
+
+@step("Android kills the app: the VPN comes back")
+def _():
+    subprocess.run(["adb", "root"], capture_output=True)
+    subprocess.run(["adb", "wait-for-device"], timeout=60)
+    pid = sh(f"pidof {PKG}")
+    assert pid, "the app isn't running"
+    sh("input keyevent KEYCODE_HOME")
+    time.sleep(2)
+    sh(f"kill -9 {pid}")
+    until("the process ends", lambda: sh(f"pidof {PKG}") != pid, 10)
+    until("the VPN comes back", lambda: sh(f"pidof {PKG}") not in ("", pid) and vpn_up(), 90, 2)
+    traffic("one")
+    sh(f"am start -n {PKG}/.ui.MainActivity")
+    connected()
+
+
+@step("dead server: moves to one that works")
+def _():
+    pick("CI dead")
+    connected()
+    until("traffic flows again", lambda: "204" in fetch(), 150, 3)
+    connected()
+    assert not d(text="CI dead").exists, "still on the dead server"
+    tap(desc=t("cd_disconnect"))
+    off()
+
+
+PAGES = ["settings_general", "smart_connection", "anti_censorship", "routing_sharing", "settings_auto", "privacy_security", "settings_backup", "national_title"]
+
+
+def tour():
+    for tab in ("tab_home", "tab_servers", "tab_usage", "tab_settings"):
+        tap(text=t(tab))
+        time.sleep(1)
+        shot(f"{lang}-{tab}")
+    for page in PAGES:
+        if not d(text=t(page)).wait(timeout=3):
+            d.swipe_ext("up", 0.5)
+        tap(text=t(page))
+        assert d(description=t("back")).wait(timeout=5), f"{page} didn't open"
+        time.sleep(0.7)
+        shot(f"{lang}-{page}")
+        d.press("back")
+        time.sleep(0.7)
+    home()
+    tap(text=t("finder"))
+    assert d(text=t("finder_start")).wait(timeout=5), "the server finder didn't open"
+    time.sleep(1)
+    shot(f"{lang}-finder")
+    d.press("back")
+
+
+step("every screen, English")(tour)
+
+
+@step("every screen, Persian")
+def _():
+    global lang
+    sh(f"cmd locale set-app-locales {PKG} --user 0 --locales fa")
+    lang = "fa"
+    sh(f"am start -n {PKG}/.ui.MainActivity")
+    assert d(text=t("tab_servers")).wait(timeout=15), "the app isn't in Persian"
+    tour()
+
+
+@step("no crash")
+def _():
+    log = subprocess.run(["adb", "logcat", "-d", "-b", "main,system,crash"], capture_output=True, text=True, errors="replace").stdout
+    (OUT / "logcat.txt").write_text(log)
+    lines = log.splitlines()
+    bad = [i for i, l in enumerate(lines) if ("FATAL EXCEPTION" in l or "Fatal signal" in l) and PKG in "\n".join(lines[i:i + 4])]
+    bad += [i for i, l in enumerate(lines) if f"ANR in {PKG}" in l]
+    assert not bad, "\n".join(lines[bad[0]:bad[0] + 15])
+
+
+xray.terminate()
+failed = [r for r in results if not r[0]]
+print(f"{len(results) - len(failed)} of {len(results)} passed")
+sys.exit(1 if failed else 0)
