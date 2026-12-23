@@ -235,7 +235,6 @@ fun NationalCard(onConnect: () -> Unit) {
                 Text(stringResource(R.string.show_qr), fontWeight = FontWeight.SemiBold)
             }
         }
-    }
         // ---- the app itself, phone to phone without internet ----
         Surface(shape = RoundedCornerShape(24.dp), color = cs.surfaceContainer) {
             Row(Modifier.padding(16.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(14.dp)) {
