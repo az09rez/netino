@@ -7,15 +7,13 @@ import android.os.Build
 import android.provider.Settings
 import androidx.core.content.FileProvider
 import com.netino.vpn.BuildConfig
+import com.netino.vpn.core.Releases
+import com.netino.vpn.data.Repository
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.withContext
-import kotlinx.serialization.json.Json
-import kotlinx.serialization.json.jsonArray
-import kotlinx.serialization.json.jsonObject
-import kotlinx.serialization.json.jsonPrimitive
 import okhttp3.OkHttpClient
 import okhttp3.Request
 import java.io.File
@@ -30,10 +28,8 @@ import java.util.concurrent.TimeUnit
  */
 object Updater {
 
-    /** Recent releases of both apps: Android's are "v<version>", the Windows app's "windows-v<version>". */
-    private const val RELEASES = "https://api.github.com/repos/az09rez/netino/releases?per_page=20"
-
-    data class Release(val version: String, val apkName: String, val apkUrl: String, val sumsUrl: String?, val notes: String)
+    /** [beta]: a test version, offered only to those who turned them on (see [Releases]). */
+    data class Release(val version: String, val apkName: String, val apkUrl: String, val sumsUrl: String?, val notes: String, val beta: Boolean = false)
 
     sealed interface State {
         data object Idle : State
@@ -50,17 +46,6 @@ object Updater {
         OkHttpClient.Builder().connectTimeout(15, TimeUnit.SECONDS).readTimeout(30, TimeUnit.SECONDS).build()
     }
 
-    /** "2.0.10" > "2.0.9"; non-numeric parts count as 0. */
-    fun isNewer(remote: String, local: String = BuildConfig.VERSION_NAME): Boolean {
-        val r = remote.removePrefix("v").split('.').map { it.toIntOrNull() ?: 0 }
-        val l = local.removePrefix("v").split('.').map { it.toIntOrNull() ?: 0 }
-        for (i in 0 until maxOf(r.size, l.size)) {
-            val a = r.getOrElse(i) { 0 }; val b = l.getOrElse(i) { 0 }
-            if (a != b) return a > b
-        }
-        return false
-    }
-
     /** Asset for this device: the first supported ABI with its own APK, otherwise the universal one. */
     private fun pickAsset(names: List<String>): String? {
         for (abi in Build.SUPPORTED_ABIS) names.firstOrNull { it.endsWith("-$abi.apk") }?.let { return it }
@@ -75,21 +60,20 @@ object Updater {
             return@withContext (state.value as? State.Available)?.release
         }
         runCatching {
-            val body = http.newCall(Request.Builder().url(RELEASES).header("Accept", "application/vnd.github+json").build())
+            val body = http.newCall(Request.Builder().url(Releases.URL).header("Accept", "application/vnd.github+json").build())
                 .execute().use { r -> check(r.isSuccessful) { "HTTP ${r.code}" }; r.body!!.string() }
             prefs.edit().putLong("checked", now).apply()
-            // The newest Android release (a Windows release is never offered here, whatever its date)
-            val o = Json.parseToJsonElement(body).jsonArray.map { it.jsonObject }.firstOrNull { r ->
-                r["tag_name"]?.jsonPrimitive?.content?.startsWith("v") == true &&
-                    r["draft"]?.jsonPrimitive?.content != "true" && r["prerelease"]?.jsonPrimitive?.content != "true" &&
-                    r["assets"]?.jsonArray?.any { it.jsonObject["name"]?.jsonPrimitive?.content?.endsWith(".apk") == true } == true
-            } ?: return@runCatching null
-            val version = o["tag_name"]!!.jsonPrimitive.content.removePrefix("v")
-            if (!isNewer(version)) return@runCatching null
-            val assets = o["assets"]!!.jsonArray.map { it.jsonObject }
-            val urls = assets.associate { it["name"]!!.jsonPrimitive.content to it["browser_download_url"]!!.jsonPrimitive.content }
-            val name = pickAsset(urls.keys.toList()) ?: return@runCatching null
-            Release(version, name, urls.getValue(name), urls["SHA256SUMS.txt"], o["body"]?.jsonPrimitive?.content.orEmpty())
+            // Android's releases are "v<version>" with APKs (the Windows app's are never offered here)
+            val f = Releases.newest(body, BuildConfig.VERSION_NAME, Repository.settings.value.betaUpdates) { tag, files ->
+                tag.takeIf { it.startsWith("v") && pickAsset(files.toList()) != null }?.removePrefix("v")
+            }
+            if (f == null) {
+                // An offer that no longer stands (test versions turned off again)
+                if (_state.value is State.Available) _state.value = State.Idle
+                return@runCatching null
+            }
+            val name = pickAsset(f.assets.keys.toList())!!
+            Release(f.version, name, f.assets.getValue(name), f.assets["SHA256SUMS.txt"], f.notes, f.beta)
         }.getOrNull()?.also { if (_state.value !is State.Downloading) _state.value = State.Available(it) }
     }
 

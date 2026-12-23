@@ -230,11 +230,19 @@ private fun settingCards(onMessage: (String) -> Unit): List<SettingCard> = listO
             OutlinedButton(onClick = { Ui.openSettings("debug") }) { Text(L.t("باز کردن گزارش", "Open the log")) }
         }
     },
-    SettingCard("about", both("به‌روزرسانی درباره نسخه Xray", "updates about version Xray")) {
+    SettingCard("about", both("به‌روزرسانی درباره نسخه Xray آزمایشی بتا", "updates about version Xray test beta")) {
         Card(L.t("به‌روزرسانی و درباره", "Updates and about"), NIcons.SystemUpdate) {
             Text("Netino ${Updater.version.takeIf { it != "0" } ?: "dev"} • Xray ${XrayCore.version}" + if (Win.isAdmin) " • admin" else "",
                 style = MaterialTheme.typography.bodyMedium)
             UpdateRow(onMessage)
+            val s by Repository.settings.collectAsState()
+            val scope = rememberCoroutineScope()
+            Toggle(L.t("نسخه‌های آزمایشی", "Test versions"),
+                L.t("نسخه‌های تازه زودتر از بقیه پیشنهاد می‌شوند؛ ممکن است ایراد داشته باشند. با خاموش کردنش، نسخهٔ فعلی تا نسخهٔ عادی بعدی می‌ماند",
+                    "New versions are offered before everyone else gets them; they may have problems. Turned off, this version stays until the next normal one"), s.betaUpdates) { v ->
+                Repository.updateSettings { it.copy(betaUpdates = v) }
+                scope.launch { Updater.check(force = true) }
+            }
         }
     },
 )
@@ -338,7 +346,8 @@ fun UpdateRow(onMessage: (String) -> Unit) {
     val scope = rememberCoroutineScope()
     when (val u = st) {
         is Updater.State.Available -> Row(verticalAlignment = Alignment.CenterVertically) {
-            Text(L.t("نسخهٔ ${u.release.version} آماده است", "Version ${u.release.version} is available"), modifier = Modifier.weight(1f))
+            Text(if (u.release.beta) L.t("نسخهٔ آزمایشی ${u.release.version} آماده است", "Test version ${u.release.version} is available")
+                else L.t("نسخهٔ ${u.release.version} آماده است", "Version ${u.release.version} is available"), modifier = Modifier.weight(1f))
             OutlinedButton(onClick = { scope.launch { Updater.download(u.release) } }) { Text(L.t("دانلود و نصب", "Download and install")) }
         }
         is Updater.State.Downloading -> Column {

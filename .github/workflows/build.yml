@@ -113,4 +113,10 @@ jobs:
             echo "::error::Signing secrets are missing; refusing to publish an unsigned release."
             exit 1
           fi
-          gh release create "$tag" dist/* --target "$GITHUB_SHA" --title "Netino $VERSION" --generate-notes
+          # `val betaRelease = true` in app/build.gradle.kts: a pre-release, offered only to people who turned test
+          # versions on. For everyone: untick "pre-release" on its GitHub page (the same files, nothing is rebuilt).
+          beta=$(grep -q '^val betaRelease = true' app/build.gradle.kts && echo --prerelease || true)
+          # Notes: this version's section of the README ("## تغییرات <version>"), GitHub's own list without one
+          awk -v h="## تغییرات $VERSION" 'index($0, h) == 1 { on = 1; next } on && /^## / { exit } on' README.md > notes.md
+          if [ -s notes.md ]; then notes=(--notes-file notes.md); else notes=(--generate-notes); fi
+          gh release create "$tag" dist/* --target "$GITHUB_SHA" --title "Netino $VERSION" $beta "${notes[@]}"

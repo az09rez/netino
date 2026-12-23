@@ -1,4 +1,4 @@
-package com.netino.desktop.vpn
+package com.netino.vpn.core
 
 import kotlin.test.Test
 import kotlin.test.assertEquals

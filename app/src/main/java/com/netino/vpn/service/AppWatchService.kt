@@ -99,7 +99,9 @@ class AppWatchService : Service() {
             val apps = if (hasUsageAccess(this)) s.autoConnectApps else emptySet()
             if (apps.isEmpty() && !rulesActive()) { stopSelf(); return }
             val now = System.currentTimeMillis()
-            val canStart = VpnService.prepare(this) == null
+            val today = java.text.SimpleDateFormat("yyyy-MM-dd", java.util.Locale.US).format(java.util.Date(now))
+            // A data cap that disconnects also keeps the VPN from coming back on by itself
+            val canStart = VpnService.prepare(this) == null && !com.netino.vpn.core.DataCap.blocksAuto(s, Repository.usage.value, today)
 
             // ---- quiet hours ----
             val cal = java.util.Calendar.getInstance()

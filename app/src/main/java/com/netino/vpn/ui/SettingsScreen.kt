@@ -191,6 +191,11 @@ fun SettingsScreen(
                         listOf(ThemeMode.SYSTEM to stringResource(R.string.theme_system), ThemeMode.LIGHT to stringResource(R.string.theme_light),
                             ThemeMode.DARK to stringResource(R.string.theme_dark)), s.theme,
                     ) { v -> Repository.updateSettings { it.copy(theme = v) } }
+                    Spacer(Modifier.size(12.dp))
+                    ToggleRow(stringResource(R.string.beta_updates), s.betaUpdates, desc = stringResource(R.string.beta_updates_desc)) { v ->
+                        Repository.updateSettings { it.copy(betaUpdates = v) }
+                        scope.launch { Updater.check(ctx, force = true) }
+                    }
                 }
                 }
                 "connection" -> item {
@@ -202,6 +207,15 @@ fun SettingsScreen(
                     ToggleRow(stringResource(R.string.auto_switch), s.autoSwitch,
                         desc = stringResource(R.string.auto_switch_desc, s.healthIntervalSec * (if (s.batterySaver) 2 else 1), s.autoSwitchFailures)) { v ->
                         Repository.updateSettings { it.copy(autoSwitch = v) }
+                    }
+                    if (s.autoSwitch) {
+                        Label(stringResource(R.string.failover_mode))
+                        Segmented(listOf("calm" to stringResource(R.string.failover_calm), "balanced" to stringResource(R.string.failover_balanced),
+                            "quick" to stringResource(R.string.failover_quick)), s.failoverMode) { v -> VpnController.setFailoverMode(v) }
+                        Spacer(Modifier.size(6.dp))
+                    }
+                    ToggleRow(stringResource(R.string.auto_reconnect), s.autoReconnect, desc = stringResource(R.string.auto_reconnect_desc)) { v ->
+                        Repository.updateSettings { it.copy(autoReconnect = v) }
                     }
                     ToggleRow(stringResource(R.string.reconnect_network), s.reconnectOnNetworkChange, desc = stringResource(R.string.reconnect_network_desc)) { v ->
                         Repository.updateSettings { it.copy(reconnectOnNetworkChange = v) }
@@ -259,6 +273,9 @@ fun SettingsScreen(
                     ToggleRow(stringResource(R.string.share_results), s.shareResults == true, desc = stringResource(R.string.share_results_desc)) { v ->
                         Repository.updateSettings { it.copy(shareResults = v) }
                     }
+                    ToggleRow(stringResource(R.string.exit_check), s.exitCheck, desc = stringResource(R.string.exit_check_desc)) { v ->
+                        Repository.updateSettings { it.copy(exitCheck = v) }
+                    }
                     // Status as Android reported it at the last connect (Android 10+); the guide explains the two switches
                     var guide by remember { mutableStateOf(false) }
                     val ks = when {
@@ -308,7 +325,7 @@ private fun Label(text: String) =
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-private fun <T> Segmented(options: List<Pair<T, String>>, selected: T, onSelect: (T) -> Unit) {
+internal fun <T> Segmented(options: List<Pair<T, String>>, selected: T, onSelect: (T) -> Unit) {
     SingleChoiceSegmentedButtonRow(Modifier.fillMaxWidth()) {
         options.forEachIndexed { i, (value, label) ->
             SegmentedButton(

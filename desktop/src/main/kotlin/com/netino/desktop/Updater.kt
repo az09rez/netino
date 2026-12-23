@@ -1,15 +1,13 @@
 package com.netino.desktop
 
 import com.netino.vpn.core.LocalRoutes
+import com.netino.vpn.core.Releases
+import com.netino.vpn.data.Repository
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.withContext
-import kotlinx.serialization.json.Json
-import kotlinx.serialization.json.jsonArray
-import kotlinx.serialization.json.jsonObject
-import kotlinx.serialization.json.jsonPrimitive
 import okhttp3.OkHttpClient
 import okhttp3.Request
 import java.io.File
@@ -23,10 +21,8 @@ import java.util.concurrent.TimeUnit
  */
 object Updater {
 
-    /** Recent releases of both apps; the newest one carrying the Windows files is ours. */
-    private const val RELEASES = "https://api.github.com/repos/az09rez/netino/releases?per_page=20"
-
-    data class Release(val version: String, val name: String, val url: String, val sumsUrl: String?, val page: String)
+    /** [beta]: a test version, offered only to those who turned them on (see [Releases]). */
+    data class Release(val version: String, val name: String, val url: String, val sumsUrl: String?, val page: String, val beta: Boolean = false)
 
     sealed interface State {
         data object Idle : State
@@ -59,17 +55,6 @@ object Updater {
         throw last ?: IllegalStateException("no route")
     }
 
-    /** "2.10.0" > "2.9.3"; non-numeric parts count as 0. */
-    fun isNewer(remote: String, local: String = version): Boolean {
-        val r = remote.removePrefix("v").split('.').map { it.toIntOrNull() ?: 0 }
-        val l = local.removePrefix("v").split('.').map { it.toIntOrNull() ?: 0 }
-        for (i in 0 until maxOf(r.size, l.size)) {
-            val a = r.getOrElse(i) { 0 }; val b = l.getOrElse(i) { 0 }
-            if (a != b) return a > b
-        }
-        return false
-    }
-
     /** At most every 6 hours unless [force]; a development build ("0") never updates itself. */
     suspend fun check(force: Boolean = false) = withContext(Dispatchers.IO) {
         if (version == "0" || _state.value is State.Downloading) return@withContext
@@ -78,24 +63,19 @@ object Updater {
         if (force) _state.value = State.Checking
         runCatching {
             val body = anyRoute { c ->
-                c.newCall(Request.Builder().url(RELEASES).header("Accept", "application/vnd.github+json").build()).execute()
+                c.newCall(Request.Builder().url(Releases.URL).header("Accept", "application/vnd.github+json").build()).execute()
                     .use { r -> check(r.isSuccessful) { "HTTP ${r.code}" }; r.body!!.string() }
             }
             Store.write("update_checked", System.currentTimeMillis().toString())
             val suffix = if (portable) "-windows-x64-portable.zip" else "-windows-x64.msi"
-            Json.parseToJsonElement(body).jsonArray.map { it.jsonObject }
-                .filter { it["draft"]?.jsonPrimitive?.content != "true" && it["prerelease"]?.jsonPrimitive?.content != "true" }
-                .mapNotNull { o ->
-                    val urls = o["assets"]!!.jsonArray.map { it.jsonObject }
-                        .associate { it["name"]!!.jsonPrimitive.content to it["browser_download_url"]!!.jsonPrimitive.content }
-                    // Files are attached to a release a few minutes after it appears
-                    val name = urls.keys.firstOrNull { it.endsWith(suffix) } ?: return@mapNotNull null
-                    // The version from the file name: older releases carried both apps under one tag
-                    val v = name.removePrefix("Netino-").removeSuffix(suffix)
-                    Release(v, name, urls.getValue(name), urls["SHA256SUMS-windows.txt"], o["html_url"]?.jsonPrimitive?.content.orEmpty())
-                }
-                .filter { isNewer(it.version) }
-                .maxWithOrNull { a, b -> if (isNewer(a.version, b.version)) 1 else if (a.version == b.version) 0 else -1 }
+            // The version from the file name (older releases carried both apps under one tag); files are attached to a
+            // release a few minutes after it appears
+            Releases.newest(body, version, Repository.settings.value.betaUpdates) { _, files ->
+                files.firstOrNull { it.endsWith(suffix) }?.removePrefix("Netino-")?.removeSuffix(suffix)
+            }?.let { f ->
+                val name = f.assets.keys.first { it.endsWith(suffix) }
+                Release(f.version, name, f.assets.getValue(name), f.assets["SHA256SUMS-windows.txt"], f.page, f.beta)
+            }
         }.onSuccess { r -> _state.value = if (r != null) State.Available(r) else if (force) State.UpToDate else _state.value }
             .onFailure { if (force) _state.value = State.Failed(it.message ?: it.javaClass.simpleName) }
     }

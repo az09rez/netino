@@ -9,6 +9,9 @@ plugins {
     id("org.jetbrains.kotlin.plugin.serialization")
 }
 
+/** true: main publishes this version as a GitHub pre-release, offered only to people who turned test versions on. */
+val betaRelease = false
+
 android {
     namespace = "com.netino.vpn"
     compileSdk = 36
@@ -17,8 +20,8 @@ android {
         applicationId = "com.netino.vpn"
         minSdk = 26
         targetSdk = 36
-        versionCode = 29
-        versionName = "2.11.0"
+        versionCode = 30
+        versionName = "2.12.0"
         // Only ship ABIs that libv2ray.aar provides
         ndk { abiFilters += listOf("arm64-v8a", "armeabi-v7a", "x86_64") }
     }

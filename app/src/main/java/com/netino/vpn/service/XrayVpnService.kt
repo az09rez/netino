@@ -21,7 +21,9 @@ import com.netino.vpn.core.Warp
 import com.netino.vpn.data.SplitMode
 import com.netino.vpn.data.TunEngine
 import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.withTimeout
+import kotlinx.coroutines.withTimeoutOrNull
 import java.net.InetAddress
 import java.util.concurrent.Executors
 
@@ -35,8 +37,12 @@ class XrayVpnService : VpnService() {
     companion object {
         private const val HEV_MTU = 8500
 
-        /** Servers for the next start: one = plain proxy, several = auto mode (balancer). */
-        @Volatile var pending: List<Server>? = null
+        /** A start asked for by the app: its servers (several = auto mode, the balancer) and its own "it's up" signal. */
+        private class Request(val pool: List<Server>) { val done = CompletableDeferred<Unit>() }
+        @Volatile private var pending: Request? = null
+        /** startForegroundService() was called and the service hasn't received it yet. */
+        @Volatile private var starting = false
+        private const val EXTRA_OWN = "own"
         @Volatile var engine: TunEngine? = null
             private set
         /** Local SOCKS inbound reserved for [com.netino.vpn.core.SpeedProbe] while connected. */
@@ -50,33 +56,41 @@ class XrayVpnService : VpnService() {
             private set
         @Volatile private var instance: XrayVpnService? = null
         @Volatile private var stopRequested = false
-        private var started = CompletableDeferred<Unit>()
 
         /**
+         * Brings the tunnel up with [pool] and returns once it runs (throws what went wrong otherwise). While it
+         * already runs this is a seamless switch.
          * The intent carries the VpnService action so it matches the service's intent filter
          * (Android 15+/16 "safer intents" reject explicit intents that don't match a declared filter).
          */
-        fun start(context: Context) {
+        suspend fun startAndWait(context: Context, pool: List<Server>) {
+            val request = Request(pool)
+            pending = request
             stopRequested = false
-            ContextCompat.startForegroundService(context, Intent(context, XrayVpnService::class.java).setAction(VpnService.SERVICE_INTERFACE))
+            starting = true
+            try {
+                ContextCompat.startForegroundService(context, Intent(context, XrayVpnService::class.java)
+                    .setAction(VpnService.SERVICE_INTERFACE).putExtra(EXTRA_OWN, true))
+            } catch (e: Exception) {
+                starting = false
+                pending = null
+                throw e
+            }
+            withTimeout(25_000) { request.done.await() }
         }
 
-        /** Stops without sending an intent (starting a service from the background can throw). */
-        fun stop() {
+        /**
+         * Stops and waits until the service is gone, so a start right after gets a fresh one (the old one's clean-up
+         * would otherwise take the new tunnel's core down). No intent: starting a service from the background can throw.
+         */
+        suspend fun stopAndWait() {
+            pending = null
             val svc = instance
-            if (svc != null) svc.requestStop() else stopRequested = true
+            if (svc != null) svc.requestStop() else if (starting) stopRequested = true
+            withTimeoutOrNull(8_000) { while (instance != null || starting) delay(30) }
         }
 
         val isRunning get() = instance != null
-
-        suspend fun awaitStarted() {
-            val d = started
-            try {
-                withTimeout(25_000) { d.await() }
-            } finally {
-                started = CompletableDeferred()
-            }
-        }
     }
 
     // Core start can take a moment: never block the main thread
@@ -88,7 +102,12 @@ class XrayVpnService : VpnService() {
         instance = this
     }
 
-    fun requestStop() = runCatching { worker.execute { shutdown() } }
+    /** This service was told to stop (by the app, a failed start or Android taking the permission away). */
+    @Volatile private var stopping = false
+    /** This service was given a tunnel to bring up. */
+    private var served = false
+
+    fun requestStop() { stopping = true; runCatching { worker.execute { shutdown() } } }
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
         // startForegroundService() obliges us to call startForeground() first, even when stopping right away
@@ -97,25 +116,50 @@ class XrayVpnService : VpnService() {
             if (Build.VERSION.SDK_INT >= 34) startForeground(ConnectionNotifier.ID, notification, ServiceInfo.FOREGROUND_SERVICE_TYPE_SPECIAL_USE)
             else startForeground(ConnectionNotifier.ID, notification)
         }
+        starting = false
         if (stopRequested) {
             stopRequested = false
             requestStop()
             return START_NOT_STICKY
         }
-        // pending == null: started by the system (always-on VPN), not by the app
         val requested = pending
         pending = null
-        val pool = requested ?: listOfNotNull(Repository.selectedServer())
+        // The app's own start whose request was already served (two starts close together): nothing to do
+        if (requested == null && intent?.getBooleanExtra(EXTRA_OWN, false) == true) {
+            // …unless nothing was ever served here (its request was withdrawn): don't linger without a tunnel
+            if (!served) { requestStop(); return START_NOT_STICKY }
+            return stickiness()
+        }
+        // No request: Android started it. Always-on VPN sends an intent; none means the app's process had died with
+        // the tunnel up and Android brings the service back.
+        if (requested == null && intent == null && !mayRestart()) { requestStop(); return START_NOT_STICKY }
+        val pool = requested?.pool ?: VpnController.poolForSystemStart(restarted = intent == null)
         if (pool.isEmpty()) { requestStop(); return START_NOT_STICKY }
+        stopping = false
+        served = true
         worker.execute {
             runCatching { startTunnel(pool) }
                 .onSuccess {
-                    started.complete(Unit)
-                    if (requested == null) VpnController.onSystemStart(pool.first())
+                    requested?.done?.complete(Unit)
+                    if (requested == null) VpnController.onSystemStart(pool)
                 }
-                .onFailure { started.completeExceptionally(it); shutdown() }
+                .onFailure { stopping = true; shutdown(); requested?.done?.completeExceptionally(it) }
         }
-        return START_NOT_STICKY
+        return stickiness()
+    }
+
+    /** Sticky: if Android kills the app to free memory, it brings the tunnel back afterwards. */
+    private fun stickiness() = if (Repository.settings.value.autoReconnect) START_STICKY else START_NOT_STICKY
+
+    /** At most 3 comebacks in 10 minutes: a core that crashes the app at every start must not do so forever. */
+    private fun mayRestart(): Boolean {
+        if (!Repository.settings.value.autoReconnect || prepare(this) != null) return false
+        val prefs = getSharedPreferences("restarts", Context.MODE_PRIVATE)
+        val now = System.currentTimeMillis()
+        val recent = prefs.getString("at", null).orEmpty().split(',').mapNotNull { it.toLongOrNull() }.filter { now - it in 0..600_000 }
+        if (recent.size >= 3) return false
+        prefs.edit().putString("at", (recent + now).joinToString(",")).commit()
+        return true
     }
 
     /**
@@ -213,7 +257,7 @@ class XrayVpnService : VpnService() {
     }
 
     override fun onDestroy() {
-        if (instance === this) instance = null
+        val dropped = !stopping
         probe = null
         activeKeys = emptySet()
         HevTunnel.stop()
@@ -221,6 +265,9 @@ class XrayVpnService : VpnService() {
         runCatching { tun?.close() }
         engine = null
         worker.shutdown()
+        // Last: whoever waits for this service to be gone may start the next one now
+        if (instance === this) instance = null
+        if (dropped) VpnController.onDropped()
         super.onDestroy()
     }
 }
