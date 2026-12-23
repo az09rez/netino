@@ -79,9 +79,12 @@ def explain():
         if ACCESS.exists():
             for l in ACCESS.read_text(errors="replace").splitlines()[-4:]:
                 print("  | server: " + l)
-        log = sh("logcat -d -b main,system,crash -t 3000 | grep -iE 'netino|AndroidRuntime' | grep -vE 'uiautomator|InputDispatcher|BLASTBuffer|InsetsController'", 60)
-        for l in log.splitlines()[-25:]:
-            print("  | " + l[:260])
+        print(f"  | pid {sh(f'pidof {PKG}')}, VPN up: {vpn_up()}, time {sh('date +%T')}")
+        log = subprocess.run(["adb", "logcat", "-d", "-b", "main,system,crash"], capture_output=True, text=True, errors="replace", timeout=60).stdout
+        skip = ("uiautomator", "InputDispatcher", "BLASTBuffer", "InsetsController", "WindowManager", "ViewRootImpl", "OpenGLRenderer", "ImeTracker", "TaskSnapshot")
+        lines = [l for l in log.splitlines() if re.search("netino|AndroidRuntime|Vpn", l, re.I) and not any(w in l for w in skip)]
+        for l in lines[-45:]:
+            print("  | " + l[6:260])
     except Exception as e:
         print(f"  | {e}")
 
@@ -289,6 +292,7 @@ def _():
     assert pid, "the app isn't running"
     sh("input keyevent KEYCODE_HOME")
     time.sleep(2)
+    print(f"  killing {pid} at {sh('date +%T')} as {sh('whoami')}")
     sh(f"kill -9 {pid}")
     until("the process ends", lambda: sh(f"pidof {PKG}") != pid, 10)
     until("the VPN comes back", lambda: sh(f"pidof {PKG}") not in ("", pid) and vpn_up(), 90, 2)
