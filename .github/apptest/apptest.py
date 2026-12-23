@@ -81,9 +81,10 @@ def explain():
                 print("  | server: " + l)
         print(f"  | pid {sh(f'pidof {PKG}')}, VPN up: {vpn_up()}, time {sh('date +%T')}")
         log = subprocess.run(["adb", "logcat", "-d", "-b", "main,system,crash"], capture_output=True, text=True, errors="replace", timeout=60).stdout
-        skip = ("uiautomator", "InputDispatcher", "BLASTBuffer", "InsetsController", "WindowManager", "ViewRootImpl", "OpenGLRenderer", "ImeTracker", "TaskSnapshot")
+        skip = ("uiautomator", "InputDispatcher", "BLASTBuffer", "InsetsController", "WindowManager", "ViewRootImpl", "OpenGLRenderer", "ImeTracker", "TaskSnapshot",
+                "AppWidgetService", "AiAiEcho", "ConnectivityService", "GnssNetwork", "WifiNetworkFactory")
         lines = [l for l in log.splitlines() if re.search("netino|AndroidRuntime|Vpn", l, re.I) and not any(w in l for w in skip)]
-        for l in lines[-45:]:
+        for l in lines[-30:]:
             print("  | " + l[6:260])
     except Exception as e:
         print(f"  | {e}")
@@ -197,6 +198,14 @@ xray = start_xray()
 subprocess.run(["adb", "install", "-r", str(APK)], check=True)
 sh(f"appops set {PKG} ACTIVATE_VPN allow")
 sh(f"pm grant {PKG} android.permission.POST_NOTIFICATIONS")
+# A slow emulator's own apps (launcher, Play services) may hang after boot, and their dialogs would cover the app. Netino's
+# own hangs and crashes are read from the system log at the end.
+sh("settings put global hide_error_dialogs 1")
+sh("am broadcast -a android.intent.action.CLOSE_SYSTEM_DIALOGS")
+try:
+    until("the emulator settles", lambda: float(sh("cat /proc/loadavg").split()[0]) < 6, 120, 5)
+except (AssertionError, ValueError, IndexError) as e:
+    print(f"starting anyway: {e}")
 sh("logcat -c")
 d = u2.connect()
 d.jsonrpc.setConfigurator({"waitForIdleTimeout": 0, "waitForSelectorTimeout": 0})
