@@ -71,6 +71,25 @@ def shot(name):
     d.screenshot(str(OUT / f"{len(list(OUT.glob('*.png'))) + 1:02d}-{re.sub('[^A-Za-z0-9]+', '-', name)}.png"))
 
 
+def explain():
+    """What was going on, in the job's log: the screen's texts, the server's last connections, the system about the app."""
+    try:
+        texts = re.findall(r'(?:text|content-desc)="([^"]+)"', d.dump_hierarchy())
+        print("  | screen: " + " / ".join(dict.fromkeys(texts))[:700])
+        if ACCESS.exists():
+            for l in ACCESS.read_text(errors="replace").splitlines()[-4:]:
+                print("  | server: " + l)
+        log = sh("logcat -d -b main,system,crash -t 3000 | grep -iE 'netino|AndroidRuntime' | grep -vE 'uiautomator|InputDispatcher|BLASTBuffer|InsetsController'", 60)
+        for l in log.splitlines()[-25:]:
+            print("  | " + l[:260])
+    except Exception as e:
+        print(f"  | {e}")
+
+
+def open_app():
+    sh(f"am start -n {PKG}/.ui.MainActivity")
+
+
 def step(name):
     """Runs a step; a failure is recorded and the next ones still run."""
     def wrap(fn):
@@ -83,6 +102,8 @@ def step(name):
                 traceback.print_exc()
             results.append((False, name, f"{e.__class__.__name__}: {e}"))
         ok, _, detail = results[-1]
+        if not ok:
+            explain()
         print(f"{'PASS' if ok else 'FAIL'} {name} ({time.time() - start:.0f} s): {detail}", flush=True)
         try:
             shot(name)
@@ -102,7 +123,7 @@ def start_xray():
                 "settings": {"clients": [{"id": UUID}], **({"decryption": "none"} if proto == "vless" else {})}}
     cfg = {"log": {"loglevel": "warning", "access": str(ACCESS)},
            "inbounds": [inbound("one", 10001, "vless"), inbound("two", 10002, "vmess")],
-           "outbounds": [{"protocol": "freedom", "settings": {"domainStrategy": "UseIPv4"}}]}
+           "outbounds": [{"tag": "out", "protocol": "freedom", "settings": {"domainStrategy": "UseIPv4"}}]}
     path = OUT / "xray-server.json"
     path.write_text(json.dumps(cfg))
     return subprocess.Popen([XRAY, "run", "-c", str(path)], stdout=open(OUT / "xray-server.log", "w"), stderr=subprocess.STDOUT)
@@ -180,7 +201,7 @@ d.jsonrpc.setConfigurator({"waitForIdleTimeout": 0, "waitForSelectorTimeout": 0}
 
 @step("introduction")
 def _():
-    sh(f"am start -n {PKG}/.ui.MainActivity")
+    open_app()
     assert d(text=t("intro_skip")).wait(timeout=60), "the introduction didn't open"
     shot("welcome")
     tap(text=t("intro_skip"))
@@ -272,13 +293,16 @@ def _():
     until("the process ends", lambda: sh(f"pidof {PKG}") != pid, 10)
     until("the VPN comes back", lambda: sh(f"pidof {PKG}") not in ("", pid) and vpn_up(), 90, 2)
     traffic("one")
-    sh(f"am start -n {PKG}/.ui.MainActivity")
+    open_app()
     connected()
 
 
 @step("dead server: moves to one that works")
 def _():
+    open_app()
     pick("CI dead")
+    if not vpn_up():
+        tap(desc=t("cd_connect"))
     connected()
     until("traffic flows again", lambda: "204" in fetch(), 150, 3)
     connected()
@@ -291,6 +315,7 @@ PAGES = ["settings_general", "smart_connection", "anti_censorship", "routing_sha
 
 
 def tour():
+    open_app()
     for tab in ("tab_home", "tab_servers", "tab_usage", "tab_settings"):
         tap(text=t(tab))
         time.sleep(1)
