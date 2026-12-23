@@ -626,4 +626,14 @@
     <string name="intro_page_n">Page %1$s</string>
     <string name="notif_switch">Switch server</string>
     <string name="widget_fastest">Fastest</string>
+    <string name="offline_share">Send Netino without internet</string>
+    <string name="offline_share_desc">Pass the app itself, and your servers, to a friend\'s phone: by Quick Share or Bluetooth, or through a download page on your hotspot. No internet is needed on either phone.</string>
+    <string name="offline_share_send">Send app</string>
+    <string name="offline_share_page">Download page</string>
+    <string name="offline_share_steps">1. Turn on this phone\'s hotspot (or both phones join the same Wi-Fi).\n2. On the other phone, connect to it and scan this QR with the camera, or type the address in the browser.\n3. Download the app and the server list from the page.</string>
+    <string name="offline_share_downloads">Files downloaded: %1$s</string>
+    <string name="offline_share_with_servers">Also offer my servers</string>
+    <string name="offline_share_stop">Stop sharing</string>
+    <string name="offline_share_no_wifi">No Wi-Fi or hotspot address. Turn on the hotspot, or join a Wi-Fi network, and open this again.</string>
+    <string name="offline_share_no_apk">The app file can\'t be shared from this install. Use the download page, or send the APK you installed from.</string>
 </resources>

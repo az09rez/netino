@@ -617,4 +617,14 @@
     <string name="intro_page_n">صفحهٔ %1$s</string>
     <string name="notif_switch">تعویض سرور</string>
     <string name="widget_fastest">سریع‌ترین</string>
+    <string name="offline_share">ارسال نتینو بدون اینترنت</string>
+    <string name="offline_share_desc">خود برنامه و سرورهایتان را به گوشی دوستتان بدهید: با Quick Share یا بلوتوث، یا با صفحهٔ دانلود روی هات‌اسپات. هیچ‌کدام از دو گوشی به اینترنت نیاز ندارد.</string>
+    <string name="offline_share_send">ارسال برنامه</string>
+    <string name="offline_share_page">صفحهٔ دانلود</string>
+    <string name="offline_share_steps">۱. هات‌اسپات این گوشی را روشن کنید (یا هر دو گوشی به یک وای‌فای وصل شوند).\n۲. گوشی دیگر به آن وصل شود و این QR را با دوربین بخواند، یا آدرس را در مرورگر بنویسد.\n۳. برنامه و فهرست سرورها را از صفحه دانلود کند.</string>
+    <string name="offline_share_downloads">فایل‌های دانلودشده: %1$s</string>
+    <string name="offline_share_with_servers">سرورهای من هم باشد</string>
+    <string name="offline_share_stop">توقف اشتراک</string>
+    <string name="offline_share_no_wifi">آدرس وای‌فای یا هات‌اسپات پیدا نشد. هات‌اسپات را روشن کنید یا به یک وای‌فای وصل شوید و دوباره باز کنید.</string>
+    <string name="offline_share_no_apk">فایل برنامه از این نصب قابل ارسال نیست. از صفحهٔ دانلود استفاده کنید، یا همان فایل APK را که نصب کرده‌اید بفرستید.</string>
 </resources>
