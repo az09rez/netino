@@ -3,20 +3,18 @@ package com.netino.desktop.ui
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
-import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
-import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.selection.SelectionContainer
-import androidx.compose.foundation.verticalScroll
-import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.FilledTonalButton
@@ -55,12 +53,16 @@ import com.netino.vpn.core.GeoFiles
 import com.netino.vpn.core.NationalNet
 import com.netino.vpn.core.Warp
 import com.netino.vpn.data.Repository
-import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.launch
-import kotlinx.coroutines.withContext
+import com.netino.vpn.data.Server
 import java.awt.FileDialog
 import java.awt.Frame
 import java.io.File
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.flow.map
+import kotlinx.coroutines.flow.update
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 
 /**
  * The national-internet page, as on the phone: what the network is like now, one button that tries everything (servers
@@ -92,7 +94,7 @@ internal fun NationalNow(onMessage: (String) -> Unit) {
     }
     Button(enabled = search == null, onClick = {
         Controller.connectNational { if (!it) onMessage(L.t("هیچ راهی جواب نداد. هنگام قطعی معمولاً فقط سرورهای داخل ایران کار می‌کنند.", "Nothing got through. During a shutdown usually only servers inside Iran work.")) }
-        Ui.tab.value = 0
+        Ui.open(0)
     }, shape = RoundedCornerShape(18.dp), modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp)) {
         Icon(NIcons.PowerSettingsNew, null); Spacer(Modifier.width(8.dp)); Text(L.t("اتصال در حالت اینترنت ملی", "Connect in national internet mode"), fontWeight = FontWeight.SemiBold)
     }
@@ -255,11 +257,11 @@ private fun LocalPageDialog(onDismiss: () -> Unit) {
     DisposableEffect(Unit) { onDispose { OfflineShare.stop() } }
     val url = serving?.url
     val image = remember(url) { url?.let { Qr.encode(it) } }
-    AlertDialog(
+    AppDialog(
         onDismissRequest = onDismiss,
         title = { Text(L.t("صفحهٔ دانلود", "Download page")) },
         text = {
-            Column(Modifier.width(440.dp).verticalScroll(rememberScrollState()), horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(10.dp)) {
+            Column(Modifier.widthIn(max = 440.dp), horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(10.dp)) {
                 when {
                     starting -> { CircularProgressIndicator(Modifier.padding(24.dp)); Note(L.t("در حال آماده کردن فایل‌ها…", "Getting the files ready…")) }
                     url == null -> Text(L.t("این کامپیوتر به شبکهٔ محلی وصل نیست. به یک وای‌فای وصل شوید یا هات‌اسپات را روشن کنید و دوباره باز کنید.",
@@ -268,7 +270,7 @@ private fun LocalPageDialog(onDismiss: () -> Unit) {
                         Text(L.t("۱. دستگاه دیگر به همین شبکه (یا هات‌اسپات این کامپیوتر) وصل شود.\n۲. این QR را با دوربین بخواند، یا آدرس را در مرورگر بنویسد.\n۳. برنامه و فهرست سرورها را از صفحه دانلود کند.\nاگر ویندوز برای نتینو اجازهٔ شبکه خواست، «Allow» را بزنید.",
                             "1. The other device joins this same network (or this computer's hotspot).\n2. It scans this QR code, or types the address in its browser.\n3. It downloads the app and the server list from the page.\nIf Windows asks whether Netino may use the network, press \"Allow\"."),
                             style = MaterialTheme.typography.bodyMedium)
-                        if (image != null) Image(image, url, Modifier.size(240.dp).background(Color.White).padding(4.dp), filterQuality = FilterQuality.None)
+                        if (image != null) Image(image, url, Modifier.widthIn(max = 240.dp).fillMaxWidth().aspectRatio(1f).background(Color.White).padding(4.dp), filterQuality = FilterQuality.None)
                         SelectionContainer { Text(url, style = MaterialTheme.typography.bodyMedium, fontWeight = FontWeight.SemiBold) }
                         Note(L.t("فایل‌های دانلودشده: ${localDigits("${serving?.downloads ?: 0}")}", "Files downloaded: ${serving?.downloads ?: 0}"))
                     }

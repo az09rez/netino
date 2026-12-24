@@ -4,12 +4,13 @@ import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.aspectRatio
+import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.text.selection.SelectionContainer
-import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
@@ -43,6 +44,7 @@ import java.awt.datatransfer.StringSelection
 import java.awt.image.BufferedImage
 import java.io.File
 import javax.imageio.ImageIO
+import kotlinx.coroutines.flow.map
 
 /** QR codes: configs shown to the phone's camera, and read back from the screen, an image or the clipboard. */
 object Qr {
@@ -99,12 +101,12 @@ object Qr {
 @Composable
 fun QrDialog(title: String, text: String, note: String? = null, onDismiss: () -> Unit) {
     val image = remember(text) { Qr.encode(text) }
-    AlertDialog(
+    AppDialog(
         onDismissRequest = onDismiss,
         title = { Text(title) },
         text = {
-            Column(Modifier.width(420.dp), horizontalAlignment = Alignment.CenterHorizontally) {
-                if (image != null) Image(image, null, Modifier.size(320.dp).background(Color.White).padding(4.dp), filterQuality = FilterQuality.None)
+            Column(Modifier.widthIn(max = 420.dp), horizontalAlignment = Alignment.CenterHorizontally) {
+                if (image != null) Image(image, null, Modifier.widthIn(max = 320.dp).fillMaxWidth().aspectRatio(1f).background(Color.White).padding(4.dp), filterQuality = FilterQuality.None)
                 else Text(L.t("این متن برای QR بیش از حد بلند است؛ کپی‌اش کنید.", "Too long for a QR code; copy it instead."), color = MaterialTheme.colorScheme.error)
                 Spacer(Modifier.height(8.dp))
                 note?.let { Text(it, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant) ; Spacer(Modifier.height(6.dp)) }

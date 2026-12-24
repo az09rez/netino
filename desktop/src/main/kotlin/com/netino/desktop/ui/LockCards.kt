@@ -4,14 +4,15 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.layout.width
-import androidx.compose.material3.AlertDialog
+import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.Button
-import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
@@ -79,7 +80,7 @@ internal fun LockSettings(onMessage: (String) -> Unit) {
                 else { wrong = true; pw = "" }
             }
         }
-        AlertDialog(
+        AppDialog(
             onDismissRequest = { ask = false },
             title = { Text(if (turnOn) L.t("رمز نتینو", "A password for Netino") else L.t("خاموش کردن قفل", "Turn the lock off")) },
             text = {
@@ -123,12 +124,12 @@ fun LockScreen() {
     }
     Surface(Modifier.fillMaxSize(), color = cs.background) {
         Box(contentAlignment = Alignment.Center) {
-            Column(Modifier.width(300.dp), horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(14.dp)) {
+            Column(Modifier.padding(24.dp).widthIn(max = 300.dp).fillMaxWidth().verticalScroll(rememberScrollState()), horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(14.dp)) {
                 Icon(NIcons.Lock, null, Modifier.size(48.dp), tint = cs.primary)
                 Text(L.t("نتینو قفل است", "Netino is locked"), style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Bold)
-                PasswordField(pw, L.t("رمز", "Password"), Modifier.width(300.dp).focusRequester(focus), error = wrong.isNotEmpty(), onEnter = ::submit) { pw = it; wrong = "" }
+                PasswordField(pw, L.t("رمز", "Password"), Modifier.widthIn(max = 300.dp).fillMaxWidth().focusRequester(focus), error = wrong.isNotEmpty(), onEnter = ::submit) { pw = it; wrong = "" }
                 if (wrong.isNotEmpty()) Text(wrong, color = cs.error, style = MaterialTheme.typography.bodySmall)
-                Button(onClick = ::submit, enabled = pw.isNotEmpty() && !busy, modifier = Modifier.width(300.dp)) { Text(L.t("باز کردن", "Unlock")) }
+                Button(onClick = ::submit, enabled = pw.isNotEmpty() && !busy, modifier = Modifier.widthIn(max = 300.dp).fillMaxWidth()) { Text(L.t("باز کردن", "Unlock")) }
                 TextButton(onClick = { erase = true }) { Text(L.t("رمز را فراموش کرده‌ام", "I forgot the password")) }
             }
         }
@@ -138,18 +139,7 @@ fun LockScreen() {
 }
 
 @Composable
-internal fun Wipe(onMessage: (String) -> Unit) {
-    var ask by remember { mutableStateOf(false) }
-    Note(L.t("همهٔ سرورها، اشتراک‌ها، کلیدها، تنظیمات و آمار برای همیشه حذف می‌شوند و اتصال قطع می‌شود. فایل‌های پشتیبانی که ساخته‌اید سر جایشان می‌مانند.",
-        "All servers, subscriptions, keys, settings and statistics are deleted for good, and the connection ends. Backup files you made stay where they are."))
-    OutlinedButton(onClick = { ask = true }, colors = ButtonDefaults.outlinedButtonColors(contentColor = MaterialTheme.colorScheme.error)) {
-        Text(L.t("پاک کردن همهٔ اطلاعات", "Erase all data"))
-    }
-    if (ask) EraseDialog(null, onDismiss = { ask = false }) { ask = false; onMessage(L.t("همهٔ اطلاعات پاک شد", "Everything was erased")) }
-}
-
-@Composable
-private fun EraseDialog(why: String?, onDismiss: () -> Unit, onDone: () -> Unit) = AlertDialog(
+internal fun EraseDialog(why: String?, onDismiss: () -> Unit, onDone: () -> Unit) = AppDialog(
     onDismissRequest = onDismiss,
     title = { Text(L.t("پاک کردن همهٔ اطلاعات؟", "Erase all data?")) },
     text = { Text((why?.let { "$it\n\n" } ?: "") + L.t("همهٔ سرورها، اشتراک‌ها، کلیدها و آمار برای همیشه حذف می‌شوند.", "All servers, subscriptions, keys and statistics will be permanently deleted.")) },

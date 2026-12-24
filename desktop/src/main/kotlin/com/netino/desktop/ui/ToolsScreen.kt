@@ -5,35 +5,39 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
-import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
-import androidx.compose.foundation.rememberScrollState
-import androidx.compose.foundation.verticalScroll
-import androidx.compose.material3.AlertDialog
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Button
+import androidx.compose.material3.FilledTonalButton
+import androidx.compose.material3.HorizontalDivider
+import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.material3.Surface
-import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.foundation.layout.heightIn
-import androidx.compose.foundation.layout.height
+import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.text.input.PasswordVisualTransformation
+import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
 import com.netino.desktop.ConnState
 import com.netino.desktop.Controller
@@ -45,28 +49,16 @@ import com.netino.vpn.core.NetinoApi
 import com.netino.vpn.core.Warp
 import com.netino.vpn.data.BackupCrypto
 import com.netino.vpn.data.Repository
-import com.netino.vpn.data.WarpExit
-import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.launch
-import kotlinx.coroutines.withContext
 import java.awt.FileDialog
 import java.awt.Frame
 import java.io.File
-
-/** The phone's tools on Windows: clean IP scanner, WARP, encrypted backup, privacy and notifications. */
-@Composable
-fun ToolsScreen(onMessage: (String) -> Unit) {
-    Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(start = 24.dp, end = 24.dp, top = 16.dp, bottom = 20.dp),
-        verticalArrangement = Arrangement.spacedBy(14.dp)) {
-        PageTitle(L.t("ابزارها", "Tools"))
-        Columns(
-            { Card(L.t("آی‌پی تمیز کلودفلر", "Clean Cloudflare IP"), NIcons.Cloud) { CleanIp(onMessage) } },
-            { Card("WARP", NIcons.Bolt) { WarpTools(onMessage) } },
-            { Card(L.t("پشتیبان‌گیری", "Backup"), NIcons.Refresh) { Backup(onMessage) } },
-            { Card(L.t("حریم خصوصی و اعلان‌ها", "Privacy and notifications"), NIcons.Notifications) { Privacy() } },
-        )
-    }
-}
+import java.text.SimpleDateFormat
+import java.util.Date
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.flow.map
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 
 @Composable
 internal fun CleanIp(onMessage: (String) -> Unit) {
@@ -149,15 +141,9 @@ internal fun WarpTools(onMessage: (String) -> Unit) {
         if (wiw) "wiw" else "plain") { wiw = it == "wiw"; Prefs.warpInWarp = wiw }
     Text(L.t("WARP در WARP سخت‌تر مسدود می‌شود؛ WARP ساده سریع‌تر است.", "WARP in WARP is harder to block; plain WARP is faster."),
         style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
-    Choice(L.t("خروج از WARP", "Exit through WARP"), listOf(
-        WarpExit.OFF.name to L.t("خاموش", "Off"), WarpExit.SITES.name to L.t("بعضی سایت‌ها", "Some sites"), WarpExit.ALL.name to L.t("همه", "All"),
-    ), s.warpExit.name) { v -> Repository.updateSettings { it.copy(warpExit = WarpExit.valueOf(v)) }; Controller.reapply() }
-    Text(L.t("ترافیک از داخل سرور با IP کلودفلر بیرون می‌رود (برای سایت‌هایی که IP سرورها را نمی‌پذیرند). به یک سرور WARP ذخیره‌شده نیاز دارد.",
-        "Traffic leaves the server with a Cloudflare IP (for sites that refuse server IPs). Needs a saved WARP server."),
-        style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
     var license by remember(s.warpLicense) { mutableStateOf(s.warpLicense) }
     Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-        OutlinedTextField(license, { license = it }, singleLine = true, label = { Text(L.t("کلید WARP+ (اختیاری)", "WARP+ key (optional)")) }, modifier = Modifier.weight(1f))
+        OutlinedTextField(license, { license = it }, singleLine = true, label = { Text(L.t("کلید WARP+ (اختیاری)", "WARP+ license key (optional)")) }, modifier = Modifier.weight(1f))
         OutlinedButton(onClick = { Repository.updateSettings { it.copy(warpLicense = license.trim()) }; onMessage(L.t("برای حساب‌های جدید استفاده می‌شود", "Used for new accounts")) }) {
             Text(L.t("ذخیره", "Save"))
         }
@@ -217,8 +203,11 @@ internal fun Backup(onMessage: (String) -> Unit) {
             Spacer(Modifier.width(10.dp))
             Column(Modifier.weight(1f)) {
                 Text(L.t("محل ذخیره", "Saved to"), style = MaterialTheme.typography.labelMedium, color = cs.onSurfaceVariant)
-                Text(dir, style = MaterialTheme.typography.bodyMedium, maxLines = 2,
-                    overflow = androidx.compose.ui.text.style.TextOverflow.MiddleEllipsis)
+                // A folder's path reads left to right in Persian too
+                CompositionLocalProvider(LocalLayoutDirection provides LayoutDirection.Ltr) {
+                    Text(dir, Modifier.fillMaxWidth(), style = MaterialTheme.typography.bodyMedium, maxLines = 2,
+                        overflow = androidx.compose.ui.text.style.TextOverflow.MiddleEllipsis)
+                }
             }
             TextButton(onClick = {
                 runCatching { File(dir).mkdirs(); java.awt.Desktop.getDesktop().open(File(dir)) }
@@ -299,7 +288,7 @@ private fun PasswordDialog(confirm: Boolean, note: String? = null, onDismiss: ()
     var pw by remember { mutableStateOf("") }
     var pw2 by remember { mutableStateOf("") }
     val ok = pw.length >= (if (confirm) 6 else 4) && (!confirm || pw == pw2)
-    AlertDialog(
+    AppDialog(
         onDismissRequest = onDismiss,
         title = { Text(L.t("رمز فایل پشتیبان", "Backup password")) },
         text = {
@@ -324,22 +313,17 @@ internal fun Privacy() {
             "Anonymously, once a day: which free configs worked on your ISP (no IP or personal data).")
         else L.t("سرویس نتینو هنوز راه‌اندازی نشده است.", "Netino's service isn't set up yet."),
         s.shareResults == true) { v -> Repository.updateSettings { it.copy(shareResults = v) } }
+    Toggle(L.t("نمایش آی‌پی خروجی", "Show the exit address"),
+        L.t("بعد از اتصال، از داخل VPN از ipwho.is (یا کلودفلر) پرسیده می‌شود چه آی‌پی‌ای می‌بیند", "After connecting, ipwho.is (or Cloudflare) is asked through the VPN which address it sees"),
+        s.exitCheck) { v -> Repository.updateSettings { it.copy(exitCheck = v) }; if (v && Controller.isActive) Controller.measureExit() }
     var notes by remember { mutableStateOf(Prefs.notifications) }
-    Toggle(L.t("اعلان‌های ${Platform.nameFa}", "${Platform.nameEn} notifications"),
+    Toggle(L.t("اعلان‌ها", "Notifications"),
         L.t("قطع شدن اتصال، عوض شدن سرور، تمام شدن اشتراک، نسخهٔ جدید", "Connection dropped, server switched, subscription running out, new version"),
         notes) { notes = it; Prefs.notifications = it }
     // The system-wide shortcut is Windows' (RegisterHotKey); Linux desktops set their own shortcuts
     if (!Platform.isWindows) return
     var hotkey by remember { mutableStateOf(Prefs.hotkey) }
-    Toggle(L.t("فعال بودن کلید میانبر", "Keyboard shortcut on"),
-        L.t("وصل و قطع از هر جای ویندوز (بعد از اجرای دوبارهٔ Netino اعمال می‌شود)", "Connect / disconnect from anywhere (applies after Netino restarts)"),
+    Toggle(L.t("کلید میانبر", "Keyboard shortcut"),
+        L.t("Ctrl + Alt + N وصل و قطع از هر جای ویندوز (بعد از اجرای دوبارهٔ Netino اعمال می‌شود)", "Ctrl + Alt + N connects / disconnects from anywhere (applies after Netino restarts)"),
         hotkey) { hotkey = it; Prefs.hotkey = it }
-    Row(Modifier.fillMaxWidth().heightIn(min = 56.dp), verticalAlignment = Alignment.CenterVertically) {
-        Text(L.t("کلید میانبر اتصال", "Connect shortcut"), style = MaterialTheme.typography.bodyLarge, modifier = Modifier.weight(1f))
-        Surface(shape = RoundedCornerShape(10.dp), color = MaterialTheme.colorScheme.surfaceContainerHigh,
-            border = androidx.compose.foundation.BorderStroke(1.dp, MaterialTheme.colorScheme.outline)) {
-            Text("Ctrl + Alt + N", fontFamily = androidx.compose.ui.text.font.FontFamily.Monospace, style = MaterialTheme.typography.bodySmall,
-                modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp))
-        }
-    }
 }

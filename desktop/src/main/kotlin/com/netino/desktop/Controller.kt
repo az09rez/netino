@@ -1027,18 +1027,26 @@ object Controller {
 
     private val _exit = MutableStateFlow<ExitInfo?>(null)
     val exit: StateFlow<ExitInfo?> = _exit.asStateFlow()
+    /** Being asked right now. */
+    private val _exitBusy = MutableStateFlow(false)
+    val exitBusy: StateFlow<Boolean> = _exitBusy.asStateFlow()
     private var exitJob: Job? = null
 
     /** Which address the internet sees ([ExitProbe]), asked through Netino's own local port, as the user's programs go. */
     fun measureExit(force: Boolean = false) {
         exitJob?.cancel()
         _exit.value = null
+        _exitBusy.value = false
         if (!force && !Repository.settings.value.exitCheck) return
+        _exitBusy.value = true
         exitJob = scope.launch(Dispatchers.IO) {
-            delay(1_500)
+            if (!force) delay(1_500)
             val info = ExitProbe.measure(okhttp3.OkHttpClient.Builder()
                 .proxy(Proxy(Proxy.Type.SOCKS, java.net.InetSocketAddress("127.0.0.1", LOCAL_SOCKS))).build())
+            // Asked again meanwhile: the newer question answers
+            if (coroutineContext[Job]?.isActive == false) return@launch
             if (_state.value is ConnState.Connected) _exit.value = info
+            _exitBusy.value = false
             info?.let { log(L.t("آی‌پی خروجی: ${it.ip}", "Exit address: ${it.ip}") + listOfNotNull(it.country, it.isp).joinToString("") { p -> " • $p" }) }
         }
     }
