@@ -101,7 +101,7 @@ fun ServerPickerSheet(scope: String, selectedId: String?, onPick: (Server) -> Un
             }
             ChipRow(contentPadding = PaddingValues(horizontal = 16.dp, vertical = 8.dp)) {
                 items(options, key = { it.first }) { (key, label) ->
-                    FilterChip(picked == key, onClick = { picked = key }, label = { Text(label, style = MaterialTheme.typography.bodyMedium.copy(fontSize = 14.sp)) },
+                    FilterChip(picked == key, onClick = { picked = key }, elevation = null, label = { Text(label, style = MaterialTheme.typography.bodyMedium.copy(fontSize = 14.sp)) },
                         leadingIcon = if (picked == key) { { Icon(NIcons.Check, null, Modifier.size(18.dp)) } } else null,
                         shape = RoundedCornerShape(12.dp), modifier = Modifier.height(36.dp))
                 }

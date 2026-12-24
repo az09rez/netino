@@ -255,7 +255,7 @@ fun HomeScreen(
     val list = rememberLazyListState()
     val beside = rememberLazyListState()
     val space = Arrangement.spacedBy(10.dp)
-    if (maxWidth >= TWO_PANES && !empty) Panes(startWeight = 0.9f, start = {
+    if (twoPanes(maxWidth) && !empty) Panes(startWeight = 0.9f, start = {
         Column {
             HomeHeader(onMessage)
             Box(Modifier.weight(1f)) {
@@ -602,7 +602,8 @@ private fun ScopeChips(options: List<Pair<String, String>>, scopeKey: String) {
     val current = options.firstOrNull { it.first == scopeKey }?.first ?: "all"
     ChipRow(contentPadding = PaddingValues(vertical = 2.dp)) {
         items(options, key = { it.first }) { (key, label) ->
-            FilterChip(current == key, onClick = { pickScope(key) },
+            // No elevation: the shadow under the mouse showed through the unfilled chip as a gray box
+            FilterChip(current == key, onClick = { pickScope(key) }, elevation = null,
                 label = { Text(label, style = MaterialTheme.typography.bodyMedium.copy(fontSize = 14.sp), maxLines = 1, overflow = TextOverflow.Ellipsis) },
                 leadingIcon = if (current == key) { { Icon(NIcons.Check, null, Modifier.size(18.dp)) } } else null,
                 shape = RoundedCornerShape(12.dp), modifier = Modifier.height(36.dp).widthIn(max = 220.dp))

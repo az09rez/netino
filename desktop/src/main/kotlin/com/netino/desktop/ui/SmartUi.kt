@@ -188,7 +188,7 @@ fun FinderSheet(onPick: (Server) -> Unit, onDismiss: () -> Unit) {
             }
             ChipRow(contentPadding = PaddingValues(horizontal = 16.dp)) {
                 items(options, key = { it.first }) { (key, label) ->
-                    FilterChip(scope == key, onClick = { scope = key }, label = { Text(label, maxLines = 1) }, shape = RoundedCornerShape(12.dp))
+                    FilterChip(scope == key, onClick = { scope = key }, elevation = null, label = { Text(label, maxLines = 1) }, shape = RoundedCornerShape(12.dp))
                 }
             }
             Row(Modifier.fillMaxWidth().heightIn(min = 48.dp).padding(horizontal = 24.dp), verticalAlignment = Alignment.CenterVertically,

@@ -32,6 +32,7 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.ReadOnlyComposable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
@@ -76,7 +77,12 @@ fun navKind(window: Dp): NavKind = when {
 }
 
 /** What a page needs, beside the navigation, to put its two parts next to each other. */
-val TWO_PANES = 780.dp
+private val TWO_PANES = 780.dp
+
+/** Room for two parts side by side? Larger text needs more of it, or names would be cut to a few letters. */
+@Composable
+@ReadOnlyComposable
+internal fun twoPanes(page: Dp): Boolean = page >= TWO_PANES * LocalDensity.current.fontScale.coerceAtLeast(1f)
 
 /** Never wider than this: beyond it lines of text get too long and buttons too far apart. */
 val PAGE_WIDE = 1400.dp

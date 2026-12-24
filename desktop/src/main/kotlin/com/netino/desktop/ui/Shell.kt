@@ -251,7 +251,7 @@ private fun CommandPalette(onMessage: (String) -> Unit, onDismiss: () -> Unit) {
         text = {
             Column(Modifier.widthIn(max = 560.dp).fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 OutlinedTextField(query, { query = it; active = 0 }, singleLine = true, shape = RoundedCornerShape(14.dp),
-                    placeholder = { Text(L.t("جست‌وجوی تنظیمات و کارها…", "Search settings and actions…")) },
+                    placeholder = { Text(L.t("جست‌وجوی تنظیمات و کارها…", "Search settings and actions…"), maxLines = 1, overflow = TextOverflow.Ellipsis) },
                     leadingIcon = { Icon(NIcons.Search, null) },
                     modifier = Modifier.fillMaxWidth().focusRequester(focus).onPreviewKeyEvent { e ->
                         if (e.type != KeyEventType.KeyDown) false else when (e.key) {

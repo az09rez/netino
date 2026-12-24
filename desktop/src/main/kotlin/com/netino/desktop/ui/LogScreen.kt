@@ -72,7 +72,7 @@ fun LogScreen(onMessage: (String) -> Unit) {
         var query by remember { mutableStateOf("") }
         FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), itemVerticalAlignment = Alignment.CenterVertically) {
             listOf(L.t("همه", "All"), L.t("خطاها", "Problems"), L.t("اتصال", "Connection")).forEachIndexed { i, label ->
-                androidx.compose.material3.FilterChip(filter == i, onClick = { filter = i }, label = { Text(label) },
+                androidx.compose.material3.FilterChip(filter == i, onClick = { filter = i }, elevation = null, label = { Text(label) },
                     leadingIcon = if (filter == i) { { androidx.compose.material3.Icon(NIcons.Check, null, Modifier.size(18.dp)) } } else null)
             }
         }

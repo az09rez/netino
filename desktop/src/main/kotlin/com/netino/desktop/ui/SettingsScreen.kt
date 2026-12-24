@@ -86,7 +86,7 @@ import com.netino.vpn.data.Server
 import com.netino.vpn.data.WarpExit
 import java.io.File
 import java.net.Proxy
-import java.text.DateFormat
+import java.text.SimpleDateFormat
 import java.util.Date
 import kotlin.random.Random
 import kotlinx.coroutines.flow.first
@@ -140,7 +140,7 @@ fun SettingsScreen(onMessage: (String) -> Unit) {
     val focus by Ui.settingsFocus.collectAsState()
     val cat = SETTINGS_CATS.firstOrNull { it.id == page }
     BoxWithConstraints(Modifier.fillMaxSize(), contentAlignment = Alignment.TopCenter) {
-        if (maxWidth >= TWO_PANES) WideSettings(cat, query, focus, onMessage)
+        if (twoPanes(maxWidth)) WideSettings(cat, query, focus, onMessage)
         else Box(Modifier.widthIn(max = PAGE_MAX)) { NarrowSettings(cat, page, query, focus, onMessage) }
     }
 }
@@ -172,14 +172,14 @@ private fun NarrowSettings(cat: SettingsCat?, page: String, query: String, focus
                     verticalArrangement = Arrangement.spacedBy(12.dp)) {
                     when {
                         searching -> SettingsResults(query)
-                        cat != null -> cards.filter { it.cat == cat.id }.forEach { c -> Box(Modifier.cardTarget(c.id)) { c.content() } }
+                        cat != null -> cards.filter { it.cat == cat.id }.forEach { c -> key(c.id) { Box(Modifier.cardTarget(c.id)) { c.content() } } }
                         else -> {
                             Surface(shape = RoundedCornerShape(24.dp), color = MaterialTheme.colorScheme.surfaceContainer) {
                                 Column(Modifier.padding(vertical = 4.dp)) {
                                     SETTINGS_CATS.filter { it.parent == null }.forEach { c -> CategoryRow(c) { Ui.openSettings(c.id) } }
                                 }
                             }
-                            cards.filter { it.cat == MAIN }.forEach { c -> Box(Modifier.cardTarget(c.id)) { c.content() } }
+                            cards.filter { it.cat == MAIN }.forEach { c -> key(c.id) { Box(Modifier.cardTarget(c.id)) { c.content() } } }
                         }
                     }
                 }
@@ -219,7 +219,7 @@ private fun WideSettings(picked: SettingsCat?, query: String, focus: SettingEntr
                                 }
                             }
                         }
-                        cards.filter { it.cat == MAIN }.forEach { c -> Box(Modifier.cardTarget(c.id)) { c.content() } }
+                        cards.filter { it.cat == MAIN }.forEach { c -> key(c.id) { Box(Modifier.cardTarget(c.id)) { c.content() } } }
                     }
                     PageBar(rememberScrollbarAdapter(left))
                 }
@@ -237,7 +237,7 @@ private fun WideSettings(picked: SettingsCat?, query: String, focus: SettingEntr
                     else Box(Modifier.weight(1f)) {
                         Column(Modifier.fillMaxSize().verticalScroll(right).padding(start = 12.dp, end = 16.dp, top = 4.dp, bottom = 32.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
                             if (searching) SettingsResults(query)
-                            else cards.filter { it.cat == cat.id }.forEach { c -> Box(Modifier.cardTarget(c.id)) { c.content() } }
+                            else cards.filter { it.cat == cat.id }.forEach { c -> key(c.id) { Box(Modifier.cardTarget(c.id)) { c.content() } } }
                         }
                         PageBar(rememberScrollbarAdapter(right))
                     }
@@ -544,7 +544,7 @@ private fun GeoRows(onMessage: (String) -> Unit) {
         Text(L.t("فهرست ایران و تبلیغات", "Iran and ads lists"), style = MaterialTheme.typography.bodyLarge)
         var progress by remember { mutableStateOf<Float?>(null) }
         Text(
-            if (s.geoUpdatedAt > 0) L.t("آخرین به‌روزرسانی: ", "Last updated: ") + DateFormat.getDateTimeInstance().format(Date(s.geoUpdatedAt))
+            if (s.geoUpdatedAt > 0) L.t("آخرین به‌روزرسانی: ", "Last updated: ") + localDigits(SimpleDateFormat("yyyy/MM/dd HH:mm", java.util.Locale.US).format(Date(s.geoUpdatedAt)))
             else L.t("هنوز دانلود نشده‌اند (در اولین اجرا خودکار دانلود می‌شوند). برای «سایت‌های ایرانی مستقیم» و حالت اینترنت ملی لازم‌اند.",
                 "Not downloaded yet (fetched automatically on first start). Needed for \"Iranian sites direct\" and national internet mode."),
             style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant,

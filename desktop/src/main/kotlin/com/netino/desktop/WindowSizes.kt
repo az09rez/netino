@@ -25,7 +25,7 @@ object WindowSizes {
     private val dir = System.getenv("NETINO_SHOTS")?.takeIf { it.isNotBlank() }?.let { File(it).apply { mkdirs() } }
 
     suspend fun run(window: Window, state: WindowState) {
-        if (dir != null) sampleServers()
+        if (dir != null) { Prefs.setLanguage(true); sampleServers(); withContext(Dispatchers.IO) { Robot().mouseMove(2, 2) } }
         val sizes = listOf("small" to DpSize(420.dp, 700.dp), "medium" to DpSize(800.dp, 720.dp), "large" to DpSize(1200.dp, 760.dp))
         for ((name, size) in sizes) {
             state.size = size

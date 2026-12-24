@@ -194,7 +194,7 @@ fun ServersScreen(onMessage: (String) -> Unit) {
         groups.map { Section("g:${it.id}", it.name, Repository.groupServers(it, servers), group = it) }
 
     BoxWithConstraints(Modifier.fillMaxSize(), contentAlignment = Alignment.TopCenter) {
-        val columns = if (maxWidth >= TWO_PANES) 2 else 1
+        val columns = if (twoPanes(maxWidth)) 2 else 1
         Column(Modifier.widthIn(max = if (columns == 2) PAGE_WIDE else PAGE_MAX).fillMaxSize()) {
             // ---- top bar: the title, or a search box that grows from the icons to where the title was ----
             Row(Modifier.fillMaxWidth().heightIn(min = 64.dp).padding(start = 4.dp, end = 8.dp, top = 12.dp, bottom = 4.dp),

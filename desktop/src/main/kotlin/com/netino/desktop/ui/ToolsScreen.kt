@@ -113,7 +113,7 @@ internal fun CleanIp(onMessage: (String) -> Unit) {
                         Repository.updateSettings { if (':' in h.ip) it.copy(cleanIp6 = h.ip) else it.copy(cleanIp = h.ip) }
                         Repository.markCloudflare(ids)
                         Controller.reapply()
-                        onMessage(L.t("${h.ip} برای ${ids.size} سرور کلودفلری", "${h.ip} for ${ids.size} Cloudflare servers"))
+                        onMessage(L.t("${h.ip} برای ${localDigits("${ids.size}")} سرور کلودفلری", "${h.ip} for ${ids.size} Cloudflare servers"))
                         results = emptyList()
                     }
                 }.heightIn(min = 44.dp).padding(horizontal = 12.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
@@ -137,7 +137,7 @@ internal fun WarpTools(onMessage: (String) -> Unit) {
     val servers by Repository.servers.collectAsState()
     val search by Controller.search.collectAsState()
     val count = servers.count { it.subscriptionId == Warp.SUB }
-    Text(L.t("$count سرور WARP ذخیره شده", "$count WARP servers saved"), style = MaterialTheme.typography.bodyMedium)
+    Text(localDigits(L.t("$count سرور WARP ذخیره شده", "$count WARP servers saved")), style = MaterialTheme.typography.bodyMedium)
     var wiw by remember { mutableStateOf(Prefs.warpInWarp) }
     Choice(L.t("دکمهٔ WARP", "WARP button"), listOf("wiw" to L.t("WARP در WARP", "WARP in WARP"), "plain" to L.t("WARP ساده", "Plain WARP")),
         if (wiw) "wiw" else "plain") { wiw = it == "wiw"; Prefs.warpInWarp = wiw }

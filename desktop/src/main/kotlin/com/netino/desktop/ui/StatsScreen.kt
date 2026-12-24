@@ -159,7 +159,7 @@ fun StatsScreen(onMessage: (String) -> Unit) {
     val scroll = rememberScrollState()
     val gap = Arrangement.spacedBy(12.dp)
     BoxWithConstraints(Modifier.fillMaxSize(), contentAlignment = Alignment.TopCenter) {
-        val wide = maxWidth >= TWO_PANES
+        val wide = twoPanes(maxWidth)
         Box(Modifier.widthIn(max = if (wide) PAGE_WIDE else PAGE_MAX).fillMaxSize()) {
             Column(Modifier.fillMaxSize().verticalScroll(scroll).padding(start = 16.dp, end = 16.dp, top = 20.dp, bottom = 24.dp), verticalArrangement = gap) {
                 title()
