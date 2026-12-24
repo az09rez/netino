@@ -10,7 +10,7 @@ plugins {
 }
 
 /** true: main publishes this version as a GitHub pre-release, offered only to people who turned test versions on. */
-val betaRelease = false
+val betaRelease = true
 
 android {
     namespace = "com.netino.vpn"
