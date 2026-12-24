@@ -47,6 +47,8 @@ class XrayVpnService : VpnService() {
             private set
         /** Local SOCKS inbound reserved for [com.netino.vpn.core.SpeedProbe] while connected. */
         @Volatile var probe: HevTunnel.Endpoint? = null
+        /** Local UDP port whose DNS queries the core answers like an app's in the tunnel (the DNS leak test). */
+        @Volatile var dnsTestPort: Int? = null
             private set
         /** WireGuard keys of the running tunnel's servers: nothing else may connect with them meanwhile. */
         @Volatile var activeKeys: Set<String> = emptySet()
@@ -178,6 +180,7 @@ class XrayVpnService : VpnService() {
         val useHev = s.tunEngine == TunEngine.HEV && HevTunnel.isSupported
         val endpoint = if (useHev) HevTunnel.newEndpoint() else null
         val probeEp = HevTunnel.newEndpoint()
+        val dnsEp = HevTunnel.newEndpoint()
         val exit = warpExitFor(pool, s)
         val config = XrayConfigBuilder.buildTunnel(
             pool, s,
@@ -186,6 +189,7 @@ class XrayVpnService : VpnService() {
             pins = pool.mapNotNull { sv -> TlsPin.forServer(sv)?.let { sv.id to it } }.toMap(),
             probe = XrayConfigBuilder.Inbound.Socks(probeEp.port, probeEp.user, probeEp.pass),
             warpExit = exit,
+            dnsTestPort = dnsEp.port,
         )
 
         val b = Builder()
@@ -231,6 +235,7 @@ class XrayVpnService : VpnService() {
         }
         engine = if (useHev) TunEngine.HEV else TunEngine.XRAY
         probe = probeEp
+        dnsTestPort = dnsEp.port
         // The WARP exit's key is in use too: tests must leave it alone while connected
         activeKeys = (pool + listOfNotNull(exit)).flatMapTo(mutableSetOf()) { WireGuardCore.keys(it) }
         exit?.let { VpnController.logText("WARP exit: ${s.warpExit.name} through ${it.name}") }
@@ -247,6 +252,7 @@ class XrayVpnService : VpnService() {
         tun = null
         engine = null
         probe = null
+        dnsTestPort = null
         activeKeys = emptySet()
         runCatching { stopForeground(STOP_FOREGROUND_REMOVE) }
         stopSelf()
@@ -262,6 +268,7 @@ class XrayVpnService : VpnService() {
         val dropped = !stopping
         ComebackService.disarm(this)
         probe = null
+        dnsTestPort = null
         activeKeys = emptySet()
         HevTunnel.stop()
         XrayCore.stop()

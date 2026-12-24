@@ -291,6 +291,29 @@ def _():
     return d(textMatches=r"\d+\.\d+\.\d+\.\d+|[0-9a-f:]{6,}").get_text()[:4] + "…"
 
 
+@step("DNS leak test: apps' DNS goes through the tunnel")
+def _():
+    tap(text=t("tab_settings"))
+    search_for("dns leak", t("dns_leak_test"))
+    tap(text=t("dns_leak_test"))
+    assert d(className="android.widget.EditText").wait_gone(timeout=5), "the privacy page didn't open"
+    if not d(text=t("dns_leak_start")).wait(timeout=5):
+        d.swipe_ext("up", 0.3)
+    tap(text=t("dns_leak_start"))
+    found = re.escape(t("dns_leak_found").split("%")[0])
+    outcomes = {"ok": d(text=t("dns_leak_ok")), "leak": d(textMatches=found + ".*"),
+                "none seen": d(text=t("dns_leak_none_seen")), "no answer": d(text=t("dns_leak_no_answer"))}
+    got = until("a result", lambda: next((k for k, v in outcomes.items() if v.exists), None), 60, 1)
+    shot("dns-leak")
+    # The test service is outside: its silence isn't the app's fault, a leak is
+    assert got != "leak", "DNS servers in Iran answered the tunnel's DNS"
+    d.press("back")
+    if d(className="android.widget.EditText").exists:
+        d.press("back")
+    home()
+    return got
+
+
 @step("notification: download under ↓, upload under ↑")
 def _():
     # Another app downloads through the tunnel: the notification must show it as download
@@ -396,6 +419,19 @@ def _():
     print(f"  killing {pid} at {sh('date +%T')} as {sh('whoami')}")
     sh(f"kill -9 {pid}")
     until("the process ends", lambda: sh(f"pidof {PKG}") != pid, 10)
+    until("the VPN comes back", lambda: sh(f"pidof {PKG}") not in ("", pid) and vpn_up(), 90, 2)
+    traffic("one")
+    open_app()
+    connected()
+
+
+@step("app updated while connected: the VPN comes back")
+def _():
+    # Reinstalling the same APK is an update to Android: it stops the app without a word, like a real update
+    pid = sh(f"pidof {PKG}")
+    assert vpn_up(), "not connected before the update"
+    r = subprocess.run(["adb", "install", "-r", str(APK)], capture_output=True, text=True, timeout=180)
+    assert "Success" in r.stdout, f"reinstall failed: {r.stdout} {r.stderr}"
     until("the VPN comes back", lambda: sh(f"pidof {PKG}") not in ("", pid) and vpn_up(), 90, 2)
     traffic("one")
     open_app()

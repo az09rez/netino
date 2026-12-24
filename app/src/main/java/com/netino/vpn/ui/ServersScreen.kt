@@ -21,6 +21,9 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material.icons.outlined.Share
+import androidx.compose.material.icons.outlined.SupportAgent
+import androidx.compose.material.icons.outlined.Language
+import androidx.compose.material.icons.outlined.Campaign
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.layout.FlowRow
@@ -151,7 +154,8 @@ private class Section(
 )
 
 /** How a section's header reads: its icon, the line under the title, and how much of the subscription is used. */
-private class SectionLook(val icon: ImageVector, val meta: String, val warn: Boolean, val expired: Boolean, val used: Float?)
+/** [note]: the seller's message from the panel, under the meta line. */
+private class SectionLook(val icon: ImageVector, val meta: String, val warn: Boolean, val expired: Boolean, val used: Float?, val note: String? = null)
 
 private val SectionShape = RoundedCornerShape(24.dp)
 private val TopShape = RoundedCornerShape(topStart = 24.dp, topEnd = 24.dp)
@@ -356,6 +360,9 @@ fun ServersScreen(modifier: Modifier, onPick: (Server) -> Unit, onAdd: () -> Uni
                                 ?: sec.sub?.let { s -> if (s.builtIn) null else { { subToDelete = s } } }
                                 ?: if (sec.sub == null && sec.servers.isNotEmpty()) { { serversToDelete = sec } } else null,
                             onShare = if (sec.sub?.builtIn == true || (sec.servers.isEmpty() && sec.sub == null)) null else { { sharing = sec } },
+                            // Links the panel sent with the subscription (checked when it was updated: web pages and Telegram only)
+                            onSupport = sec.sub?.supportUrl?.takeIf { it.isNotBlank() }?.let { u -> { openPanelLink(ctx, u) } },
+                            onWebPage = sec.sub?.webPageUrl?.takeIf { it.isNotBlank() }?.let { u -> { openPanelLink(ctx, u) } },
                         )
                     }
                     if (withRows) itemsIndexed(shown, key = { _, s -> "${sec.key}/${s.id}" }) { i, s ->
@@ -564,7 +571,7 @@ private fun sectionLook(sec: Section): SectionLook {
             }
             val warn = !expired && ((used ?: 0f) >= 0.8f || (sub.expire > 0 && msLeft < 3 * 86_400_000L))
             SectionLook(if (expired) Icons.Outlined.CloudOff else Icons.Outlined.CloudSync, parts.joinToString(" · "), warn, expired,
-                if (expired) 1f else used)
+                if (expired) 1f else used, sub.announce.ifBlank { null })
         }
     }
 }
@@ -576,6 +583,7 @@ private fun SectionHeader(
     sec: Section, look: SectionLook, count: Int, containsConnected: Boolean, expanded: Boolean, shape: Shape, refreshing: Boolean,
     modifier: Modifier, onToggle: () -> Unit, onTest: () -> Unit, onRefresh: (() -> Unit)?, onInterval: (() -> Unit)?,
     onRename: (() -> Unit)?, onDelete: (() -> Unit)?, onShare: (() -> Unit)? = null,
+    onSupport: (() -> Unit)? = null, onWebPage: (() -> Unit)? = null,
 ) {
     val cs = MaterialTheme.colorScheme
     val st = MaterialTheme.status
@@ -603,6 +611,13 @@ private fun SectionHeader(
                     Text(look.meta, style = MaterialTheme.typography.bodySmall.copy(fontSize = 13.sp),
                         fontWeight = if (tone != null) FontWeight.SemiBold else FontWeight.Normal, color = tone ?: cs.onSurfaceVariant,
                         maxLines = 2, overflow = TextOverflow.Ellipsis)
+                    look.note?.let { note ->
+                        Row(verticalAlignment = Alignment.Top, horizontalArrangement = Arrangement.spacedBy(6.dp), modifier = Modifier.padding(top = 2.dp)) {
+                            Icon(Icons.Outlined.Campaign, stringResource(R.string.sub_announce), Modifier.size(16.dp).padding(top = 1.dp), tint = cs.primary)
+                            Text(note, style = MaterialTheme.typography.bodySmall.copy(fontSize = 13.sp), color = cs.onSurface,
+                                maxLines = 3, overflow = TextOverflow.Ellipsis)
+                        }
+                    }
                 }
                 if (refreshing && onRefresh != null) CircularProgressIndicator(Modifier.size(18.dp), strokeWidth = 2.dp)
                 Text(localDigits("$count"), style = MaterialTheme.typography.bodySmall.copy(fontSize = 13.sp), color = cs.onSurfaceVariant)
@@ -615,6 +630,8 @@ private fun SectionHeader(
                         onInterval?.let { MenuItem(R.string.auto_update, Icons.Outlined.Schedule) { menu = false; it() } }
                         onRename?.let { MenuItem(R.string.rename_group, Icons.Outlined.DriveFileRenameOutline) { menu = false; it() } }
                         onShare?.let { MenuItem(R.string.share, Icons.Outlined.Share) { menu = false; it() } }
+                        onSupport?.let { MenuItem(R.string.sub_support, Icons.Outlined.SupportAgent) { menu = false; it() } }
+                        onWebPage?.let { MenuItem(R.string.sub_web_page, Icons.Outlined.Language) { menu = false; it() } }
                         onDelete?.let {
                             DropdownMenuItem({ Text(stringResource(R.string.delete), color = cs.error) }, { menu = false; it() },
                                 leadingIcon = { Icon(Icons.Outlined.Delete, null, tint = cs.error) })
@@ -632,6 +649,12 @@ private fun SectionHeader(
             }
         }
     }
+}
+
+/** Opens a subscription's support or web page link in the browser or Telegram. */
+private fun openPanelLink(ctx: android.content.Context, url: String) {
+    runCatching { ctx.startActivity(Intent(Intent.ACTION_VIEW, android.net.Uri.parse(url)).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)) }
+        .onFailure { Toast.makeText(ctx, ctx.getString(R.string.no_app_for_link), Toast.LENGTH_SHORT).show() }
 }
 
 private fun sortLabel(s: ServerSort) = when (s) {
