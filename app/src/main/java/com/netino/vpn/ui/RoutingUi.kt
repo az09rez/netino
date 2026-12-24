@@ -74,7 +74,8 @@ fun RoutingSharingCard() {
         }
         GeoFilesRow(s)
 
-        Text(stringResource(R.string.warp_exit), style = MaterialTheme.typography.bodyLarge, modifier = Modifier.padding(top = 10.dp, bottom = 6.dp))
+        Text(stringResource(R.string.warp_exit), style = MaterialTheme.typography.bodyLarge,
+            modifier = Modifier.padding(top = 10.dp, bottom = 6.dp).searchTarget(stringResource(R.string.warp_exit)))
         val modes = listOf(WarpExit.OFF to R.string.mode_off, WarpExit.SITES to R.string.warp_exit_sites, WarpExit.ALL to R.string.warp_exit_all)
         SingleChoiceSegmentedButtonRow(Modifier.fillMaxWidth()) {
             modes.forEachIndexed { i, (m, label) ->
@@ -147,7 +148,7 @@ private fun GeoFilesRow(s: AppSettings) {
     var progress by remember { mutableStateOf<Float?>(null) }
     var error by remember { mutableStateOf<String?>(null) }
     val have = s.geoUpdatedAt > 0 && XrayCore.hasGeoFiles
-    Column(Modifier.fillMaxWidth().padding(vertical = 6.dp)) {
+    Column(Modifier.fillMaxWidth().padding(vertical = 6.dp).searchTarget(stringResource(R.string.geo_title))) {
         Text(stringResource(R.string.geo_title), style = MaterialTheme.typography.bodyLarge)
         Text(
             if (have) stringResource(R.string.geo_have, DateFormat.getDateInstance(DateFormat.MEDIUM).format(Date(s.geoUpdatedAt)))

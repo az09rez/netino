@@ -679,4 +679,26 @@
     <string name="beta_updates_desc">نسخه‌های تازه زودتر از بقیه پیشنهاد می‌شوند؛ ممکن است ایراد داشته باشند</string>
     <string name="update_title_beta">نسخهٔ آزمایشی %1$s نتینو آماده است</string>
     <string name="update_beta_note">این را می‌بینید چون نسخه‌های آزمایشی در تنظیمات روشن است.</string>
+    <string name="settings_search">جستجو در همهٔ تنظیمات</string>
+    <string name="settings_search_none">چیزی برای «%1$s» پیدا نشد</string>
+    <string name="settings_search_none_hint">کلمهٔ کوتاه‌تر یا نام دیگری را امتحان کنید؛ مثلاً DNS، وایرگارد، قفل یا هات‌اسپات.</string>
+    <string name="settings_search_guide">از راهنما</string>
+    <string name="sd_language">زبان نوشته‌های برنامه: فارسی، انگلیسی یا همان زبان گوشی</string>
+    <string name="sd_theme">ظاهر روشن، تیره یا مثل خود گوشی</string>
+    <string name="sd_auto_switch">کیفیت اتصال مرتب سنجیده می‌شود؛ با افت کیفیت یا چند خطای پشت سر هم به سرور بهتری می‌رود</string>
+    <string name="sd_failover_mode">تعویض خودکار با چه مقدار افت کیفیت سرور را عوض کند: محافظه‌کار دیرتر، سریع زودتر</string>
+    <string name="sd_mux">چند اتصال را از داخل یک اتصال به سرور می‌فرستد. روی بعضی سرورها سریع‌تر و روی بعضی کندتر است؛ اگر سروری وصل نشد خاموشش کنید.</string>
+    <string name="sd_test_url">آدرسی که تأخیر واقعی سرورها با باز کردن آن سنجیده می‌شود</string>
+    <string name="sd_downloaded">دانلود شده</string>
+    <string name="sd_sites_ips">سایت‌ها، دامنه‌ها و IPهایی که همیشه بدون VPN یا فقط با VPN باز شوند</string>
+    <string name="sd_ipv6_leak">نمی‌گذارد ترافیک IPv6 بیرون از VPN برود و آدرس واقعی شما دیده شود</string>
+    <string name="sd_block_ads">سایت‌های تبلیغاتی و ردیاب‌ها هنگام اتصال باز نمی‌شوند. به «فهرست ایران و تبلیغات» نیاز دارد.</string>
+    <string name="sd_hide_screen">محتوای نتینو در فهرست برنامه‌های اخیر و اسکرین‌شات دیده نمی‌شود</string>
+    <string name="sd_secure_dns">نام سایت‌ها از کدام سرویس و به صورت رمزنگاری‌شده پرسیده شود: Cloudflare، Quad9 یا Google. اپراتور نمی‌بیند چه سایتی باز می‌کنید.</string>
+    <string name="sd_backup_import">برگرداندن سرورها، اشتراک‌ها، گروه‌ها و تنظیمات از فایل پشتیبان، با همان رمزی که هنگام ذخیره گذاشتید</string>
+    <string name="sd_net_report">نشان می‌دهد روی هر شبکه چه چیزی کار کرده است، برای کپی یا فرستادن به کسی که کمکتان می‌کند</string>
+    <string name="sd_check_updates">همین حالا نسخهٔ جدید نتینو را بررسی می‌کند</string>
+    <string name="sd_live_log">رویدادهای اتصال به ترتیب زمان: وصل شدن، قطع شدن، تعویض سرور و خطاها</string>
+    <string name="sd_auto_update">هر اشتراک هر چند ساعت خودش به‌روز شود. از منوی سه‌نقطهٔ همان اشتراک در صفحهٔ سرورها.</string>
+    <string name="sd_cap">برای هر روز یا هر ماه یک اندازه تعیین کنید؛ نزدیک پر شدنش خبر می‌دهد</string>
 </resources>

@@ -350,6 +350,50 @@ def tour():
     d.press("back")
 
 
+def search_for(text, title):
+    """Types into the settings search; the setting called [title] must be the first result."""
+    box = d(className="android.widget.EditText")
+    assert box.wait(timeout=5), "no search box"
+    box.set_text(text)
+    assert d(text=title).wait(timeout=5), f"'{text}' didn't find '{title}'"
+
+
+def settings_search():
+    open_app()
+    tap(text=t("tab_settings"))
+    # What people type, in both languages whatever the app's own is -> the setting, and the page it opens
+    for i, (text, key, page) in enumerate([
+        ("dns", "secure_dns", "privacy_security"), ("دی ان اس", "secure_dns", "privacy_security"),
+        ("وای فای", "auto_off_wifi", "settings_auto"), ("كيل سوييچ", "kill_switch", "privacy_security"),
+        ("mtu", "wg_mtu", "smart_connection"), ("offline", "offline_share", "national_title"),
+    ]):
+        search_for(text, t(key))
+        if i in (0, 2):
+            shot(f"{lang}-search-{key}")
+        tap(text=t(key))
+        assert d(description=t("back")).wait(timeout=5), f"{key}: no page opened"
+        assert d(text=t(page)).wait(timeout=5), f"{key}: not on the page {page}"
+        time.sleep(1)
+        assert d(text=t(key)).exists, f"{key} isn't in view on its page"
+        if i in (0, 5):
+            shot(f"{lang}-found-{key}")
+        d.press("back")
+        assert d(text=t(key)).wait(timeout=5), "Back didn't return to the results"
+    # Results outside the settings pages
+    search_for("split", t("split_tunnel"))
+    tap(text=t("split_tunnel"))
+    assert d(text=t("mode_off_desc")).wait(timeout=10), "the split tunnel screen didn't open"
+    d.press("back")
+    assert d(text=t("split_tunnel")).wait(timeout=5), "Back from split tunnel lost the search"
+    search_for("zzzz", t("settings_search_none").replace("%1$s", "zzzz"))
+    d.press("back")
+    if d(className="android.widget.EditText").get_text() == "zzzz":   # the first Back only closed the keyboard
+        d.press("back")
+    assert d(text=t("settings_general")).wait(timeout=5), "clearing the search didn't bring the categories back"
+    home()
+
+
+step("settings search, English")(settings_search)
 step("every screen, English")(tour)
 
 
@@ -361,6 +405,9 @@ def _():
     sh(f"am start -n {PKG}/.ui.MainActivity")
     assert d(text=t("tab_servers")).wait(timeout=15), "the app isn't in Persian"
     tour()
+
+
+step("settings search, Persian")(settings_search)
 
 
 @step("no crash")

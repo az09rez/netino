@@ -31,6 +31,7 @@ import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.togetherWith
+import androidx.compose.foundation.layout.consumeWindowInsets
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
@@ -310,6 +311,12 @@ class MainActivity : FragmentActivity() {
         var autoOpen by rememberSaveable { mutableStateOf(false) }
         var addOpen by rememberSaveable { mutableStateOf(false) }
         var guideOpen by rememberSaveable { mutableStateOf(false) }
+        // Where a settings search result leads inside those screens
+        var splitTab by rememberSaveable { mutableIntStateOf(0) }
+        var guideTopic by rememberSaveable { mutableIntStateOf(0) }
+        // Kept here so coming back from a result finds the search as it was
+        var settingsQuery by rememberSaveable { mutableStateOf("") }
+        var showLog by rememberSaveable { mutableStateOf(false) }
         var introOpen by rememberSaveable { mutableStateOf(false) }
         val introDone by remember { Repository.settings.map { it.introDone } }.collectAsStateWithLifecycle(Repository.settings.value.introDone)
         if (!introDone || introOpen) {
@@ -320,7 +327,7 @@ class MainActivity : FragmentActivity() {
             return
         }
         if (guideOpen) {
-            GuideScreen(onBack = { guideOpen = false }, onIntro = { introOpen = true })
+            GuideScreen(onBack = { guideOpen = false }, onIntro = { introOpen = true }, topic = guideTopic)
             return
         }
 
@@ -335,7 +342,7 @@ class MainActivity : FragmentActivity() {
 
         AnimatedContent(splitOpen, transitionSpec = { fadeIn() togetherWith fadeOut() }, label = "root") { split ->
             if (split) {
-                SplitTunnelScreen(onBack = { splitOpen = false })
+                SplitTunnelScreen(onBack = { splitOpen = false }, startTab = splitTab)
                 return@AnimatedContent
             }
             if (autoOpen) {
@@ -351,7 +358,7 @@ class MainActivity : FragmentActivity() {
                         NavEntry(stringResource(R.string.tab_servers), Icons.Outlined.Dns, Icons.Filled.Dns),
                         NavEntry(stringResource(R.string.tab_usage), Icons.Outlined.DataUsage, Icons.Filled.DataUsage),
                         NavEntry(stringResource(R.string.tab_settings), Icons.Outlined.Settings, Icons.Filled.Settings),
-                    ), tab) { tab = it }
+                    ), tab) { tab = it; showLog = false; settingsQuery = "" }
                 },
             ) { pad ->
                 val m = Modifier.fillMaxSize().padding(pad)
@@ -359,7 +366,7 @@ class MainActivity : FragmentActivity() {
                     when (t) {
                         0 -> HomeScreen(m, onToggle = { connect(null) }, onPick = { connect(it) }, onFastest = fastest,
                             onAddServer = { addOpen = true }, onWarp = { withVpnPermission { VpnController.connectWarp(onDone = ::warpResult) } },
-                            onGuide = { guideOpen = true },
+                            onGuide = { guideTopic = 0; guideOpen = true },
                             onNational = ::national,
                             onEmergency = {
                                 withVpnPermission {
@@ -370,9 +377,11 @@ class MainActivity : FragmentActivity() {
                             })
                         1 -> ServersScreen(m, onConnect = { connect(it) }, onPick = { s -> if (VpnController.isActive) connect(s) else Repository.select(s.id) },
                             onAdd = { addOpen = true })
-                        2 -> StatsScreen(m)
+                        2 -> StatsScreen(m, showLog)
                         else -> SettingsScreen(
-                            m, openSplit = { splitOpen = true }, openAutoConnect = { autoOpen = true }, openGuide = { guideOpen = true },
+                            m.consumeWindowInsets(pad), openSplit = { splitTab = it; splitOpen = true }, openAutoConnect = { autoOpen = true },
+                            openGuide = { guideTopic = it; guideOpen = true }, openUsage = { log -> showLog = log; tab = 2 }, openServers = { tab = 1 },
+                            query = settingsQuery, onQuery = { settingsQuery = it },
                             // its progress is shown on the home screen
                             onNational = { tab = 0; national() },
                             onExport = { pw -> backupPassword = pw; ownScreen = true; backupSaver.launch("netino-backup.nbk") },

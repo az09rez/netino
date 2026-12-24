@@ -14,6 +14,7 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.itemsIndexed
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.outlined.ArrowBack
 import androidx.compose.material.icons.outlined.ExpandLess
@@ -37,7 +38,7 @@ import androidx.compose.ui.unit.dp
 import com.netino.vpn.R
 
 /** Questions people actually have, in the order they meet them; one answer open at a time. */
-private val TOPICS = listOf(
+internal val GUIDE_TOPICS = listOf(
     R.string.guide_q_start to R.string.guide_a_start,
     R.string.guide_q_buttons to R.string.guide_a_buttons,
     R.string.guide_q_add to R.string.guide_a_add,
@@ -52,9 +53,9 @@ private val TOPICS = listOf(
 )
 
 @Composable
-fun GuideScreen(onBack: () -> Unit, onIntro: () -> Unit) {
+fun GuideScreen(onBack: () -> Unit, onIntro: () -> Unit, topic: Int = 0) {
     BackHandler(onBack = onBack)
-    var open by rememberSaveable { mutableIntStateOf(0) }
+    var open by rememberSaveable { mutableIntStateOf(topic) }
     Surface(Modifier.fillMaxSize(), color = MaterialTheme.colorScheme.background) {
         Column(Modifier.statusBarsPadding().navigationBarsPadding()) {
             Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.padding(8.dp)) {
@@ -62,10 +63,11 @@ fun GuideScreen(onBack: () -> Unit, onIntro: () -> Unit) {
                 Text(stringResource(R.string.guide), style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Bold)
             }
             LazyColumn(
+                state = rememberLazyListState(topic),
                 contentPadding = PaddingValues(start = 16.dp, end = 16.dp, bottom = 24.dp),
                 verticalArrangement = Arrangement.spacedBy(8.dp),
             ) {
-                itemsIndexed(TOPICS) { i, (q, a) ->
+                itemsIndexed(GUIDE_TOPICS) { i, (q, a) ->
                     Surface(
                         onClick = { open = if (open == i) -1 else i },
                         shape = MaterialTheme.shapes.medium,

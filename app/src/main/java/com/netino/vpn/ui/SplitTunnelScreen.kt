@@ -68,12 +68,12 @@ internal class AppEntry(val pkg: String, val label: String, val icon: Drawable)
 /** Windscribe-style split tunnelling: per app, and per domain / IP / CIDR. */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-fun SplitTunnelScreen(onBack: () -> Unit) {
+fun SplitTunnelScreen(onBack: () -> Unit, startTab: Int = 0) {
     BackHandler(onBack = onBack)
     val settings by Repository.settings.collectAsStateWithLifecycle()
     val sp = settings.split
     fun save(block: (SplitTunnelSettings) -> SplitTunnelSettings) = Repository.updateSettings { it.copy(split = block(it.split)) }
-    var tab by remember { mutableIntStateOf(0) }
+    var tab by remember { mutableIntStateOf(startTab) }
 
     Surface(Modifier.fillMaxSize(), color = MaterialTheme.colorScheme.background) {
         Column(Modifier.statusBarsPadding().navigationBarsPadding()) {

@@ -153,7 +153,7 @@ fun NationalCard(onConnect: () -> Unit) {
                     ReachChip(intl, stringResource(R.string.national_foreign_sites), Modifier.weight(1f))
                 }
                 Button(
-                    onClick = onConnect, modifier = Modifier.fillMaxWidth().heightIn(min = ActionHeight), shape = RoundedCornerShape(18.dp),
+                    onClick = onConnect, modifier = Modifier.searchTarget(stringResource(R.string.national_connect)).fillMaxWidth().heightIn(min = ActionHeight), shape = RoundedCornerShape(18.dp),
                     colors = if (national) ButtonDefaults.buttonColors(containerColor = st.warn, contentColor = Color(0xFF2B1A00)) else ButtonDefaults.buttonColors(),
                 ) {
                     Icon(Icons.Outlined.PowerSettingsNew, null)
@@ -176,7 +176,7 @@ fun NationalCard(onConnect: () -> Unit) {
             Column(Modifier.padding(vertical = 6.dp)) {
                 Row(Modifier.padding(start = 16.dp, end = 16.dp, top = 10.dp, bottom = 2.dp), verticalAlignment = Alignment.CenterVertically) {
                     Text(stringResource(R.string.national_ready), style = MaterialTheme.typography.titleMedium.copy(fontSize = 18.sp),
-                        fontWeight = FontWeight.SemiBold, modifier = Modifier.weight(1f).semantics { heading() })
+                        fontWeight = FontWeight.SemiBold, modifier = Modifier.weight(1f).searchTarget(stringResource(R.string.national_ready)).semantics { heading() })
                     Text(stringResource(R.string.n_of_m, localDigits("$done"), localDigits("4")),
                         style = MaterialTheme.typography.bodyMedium.copy(fontSize = 14.sp), color = cs.onSurfaceVariant)
                 }
@@ -220,7 +220,8 @@ fun NationalCard(onConnect: () -> Unit) {
                     Icon(Icons.Outlined.Inventory2, null, Modifier.size(30.dp), tint = cs.onPrimaryContainer)
                 }
                 Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
-                    Text(stringResource(R.string.national_pack), style = MaterialTheme.typography.titleMedium.copy(fontSize = 17.sp), fontWeight = FontWeight.SemiBold)
+                    Text(stringResource(R.string.national_pack), style = MaterialTheme.typography.titleMedium.copy(fontSize = 17.sp), fontWeight = FontWeight.SemiBold,
+                        modifier = Modifier.searchTarget(stringResource(R.string.national_pack)))
                     Text(stringResource(R.string.national_pack_desc), style = MaterialTheme.typography.bodyMedium.copy(fontSize = 14.sp), color = cs.onSurfaceVariant)
                 }
             }
@@ -242,7 +243,8 @@ fun NationalCard(onConnect: () -> Unit) {
                     Icon(Icons.Outlined.PhoneAndroid, null, Modifier.size(30.dp), tint = cs.onSecondaryContainer)
                 }
                 Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
-                    Text(stringResource(R.string.offline_share), style = MaterialTheme.typography.titleMedium.copy(fontSize = 17.sp), fontWeight = FontWeight.SemiBold)
+                    Text(stringResource(R.string.offline_share), style = MaterialTheme.typography.titleMedium.copy(fontSize = 17.sp), fontWeight = FontWeight.SemiBold,
+                        modifier = Modifier.searchTarget(stringResource(R.string.offline_share)))
                     Text(stringResource(R.string.offline_share_desc), style = MaterialTheme.typography.bodyMedium.copy(fontSize = 14.sp), color = cs.onSurfaceVariant)
                 }
             }

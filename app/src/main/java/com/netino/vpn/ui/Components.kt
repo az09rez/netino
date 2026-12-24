@@ -611,7 +611,7 @@ fun SectionCard(title: String? = null, content: @Composable ColumnScope.() -> Un
 @Composable
 fun ToggleRow(label: String, checked: Boolean, desc: String? = null, enabled: Boolean = true, onChange: (Boolean) -> Unit) {
     Row(
-        Modifier.fillMaxWidth().heightIn(min = if (desc != null) 72.dp else 56.dp).clip(MaterialTheme.shapes.small)
+        Modifier.fillMaxWidth().searchTarget(label).heightIn(min = if (desc != null) 72.dp else 56.dp).clip(MaterialTheme.shapes.small)
             .toggleable(checked, enabled = enabled, role = Role.Switch, onValueChange = onChange)
             .padding(vertical = 10.dp),
         verticalAlignment = Alignment.CenterVertically,

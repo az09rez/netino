@@ -95,7 +95,7 @@ fun AntiCensorshipCard() {
     var warpSheet by remember { mutableStateOf(false) }
     SectionCard(stringResource(R.string.anti_censorship)) {
         Row(
-            Modifier.fillMaxWidth().heightIn(min = 56.dp).clip(MaterialTheme.shapes.small).clickable { warpSheet = true }.padding(vertical = 6.dp),
+            Modifier.fillMaxWidth().searchTarget(stringResource(R.string.warp)).heightIn(min = 56.dp).clip(MaterialTheme.shapes.small).clickable { warpSheet = true }.padding(vertical = 6.dp),
             verticalAlignment = Alignment.CenterVertically,
         ) {
             Column(Modifier.weight(1f)) {
@@ -106,7 +106,7 @@ fun AntiCensorshipCard() {
             Icon(Icons.Outlined.Shield, null, tint = MaterialTheme.colorScheme.primary)
         }
         Row(
-            Modifier.fillMaxWidth().heightIn(min = 56.dp).clip(MaterialTheme.shapes.small).clickable { cdnSheet = true }.padding(vertical = 6.dp),
+            Modifier.fillMaxWidth().searchTarget(stringResource(R.string.cdn_path)).heightIn(min = 56.dp).clip(MaterialTheme.shapes.small).clickable { cdnSheet = true }.padding(vertical = 6.dp),
             verticalAlignment = Alignment.CenterVertically,
         ) {
             Column(Modifier.weight(1f)) {
@@ -117,7 +117,7 @@ fun AntiCensorshipCard() {
             Icon(Icons.Outlined.Cloud, null, tint = MaterialTheme.colorScheme.primary)
         }
         Text(stringResource(R.string.fragment), style = MaterialTheme.typography.bodyMedium,
-            color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.padding(bottom = 6.dp))
+            color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.padding(bottom = 6.dp).searchTarget(stringResource(R.string.fragment)))
         val options = listOf(FragmentMode.OFF to R.string.mode_off, FragmentMode.AUTO to R.string.fragment_auto, FragmentMode.ALWAYS to R.string.fragment_always)
         SingleChoiceSegmentedButtonRow(Modifier.fillMaxWidth()) {
             options.forEachIndexed { i, (mode, label) ->
@@ -131,7 +131,7 @@ fun AntiCensorshipCard() {
             Repository.updateSettings { it.copy(wgNoise = v) }
         }
         Row(
-            Modifier.fillMaxWidth().heightIn(min = 56.dp).clip(MaterialTheme.shapes.small).clickable { scanner = true }.padding(vertical = 6.dp),
+            Modifier.fillMaxWidth().searchTarget(stringResource(R.string.clean_ip)).heightIn(min = 56.dp).clip(MaterialTheme.shapes.small).clickable { scanner = true }.padding(vertical = 6.dp),
             verticalAlignment = Alignment.CenterVertically,
         ) {
             Column(Modifier.weight(1f)) {
@@ -214,14 +214,16 @@ private fun WarpSheet(onDismiss: () -> Unit) {
     }
 }
 
-@Composable
-private fun cdnLabel(m: CdnMethod): String = stringResource(when (m) {
+internal fun cdnLabelRes(m: CdnMethod): Int = when (m) {
     CdnMethod.PLAIN -> R.string.cdn_plain
     CdnMethod.ECH -> R.string.cdn_ech
     CdnMethod.IPV6 -> R.string.cdn_ipv6
     CdnMethod.IPV6_FF -> R.string.cdn_ipv6_ff
     CdnMethod.FF -> R.string.cdn_ff
-})
+}
+
+@Composable
+private fun cdnLabel(m: CdnMethod): String = stringResource(cdnLabelRes(m))
 
 @Composable
 private fun cdnSummary(forced: CdnMethod?, detected: CdnMethod?): String = when {
@@ -386,7 +388,8 @@ fun SpeedTestCard() {
 fun BackupCard(onExport: (String) -> Unit, onImport: (String) -> Unit) {
     var ask by remember { mutableStateOf(0) }   // 1 export, 2 import
     SectionCard(stringResource(R.string.backup)) {
-        Text(stringResource(R.string.backup_desc), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+        Text(stringResource(R.string.backup_desc), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant,
+            modifier = Modifier.searchTarget(stringResource(R.string.backup)))
         Row(Modifier.fillMaxWidth().padding(top = 8.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             OutlinedButton(onClick = { ask = 1 }, modifier = Modifier.weight(1f)) { Text(stringResource(R.string.backup_export)) }
             OutlinedButton(onClick = { ask = 2 }, modifier = Modifier.weight(1f)) { Text(stringResource(R.string.backup_import)) }
