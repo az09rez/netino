@@ -60,6 +60,7 @@ import com.netino.vpn.data.ThemeMode
 import com.netino.vpn.data.TunEngine
 import com.netino.vpn.data.WarpExit
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.ensureActive
 import java.util.Locale
 
 /** Where a search result leads. */
@@ -349,9 +350,13 @@ fun Modifier.searchTarget(name: String): Modifier = composed {
     LaunchedEffect(target) {
         if (target == null) return@LaunchedEffect
         tint.snapTo(1f)
-        delay(350)   // the page is laid out and the keyboard is gone
-        requester.bringIntoView()
-        delay(1_200)
+        // The page is still being laid out and the keyboard closing, which can cut the scroll short: once more after that
+        repeat(2) {
+            delay(350)
+            runCatching { requester.bringIntoView() }
+            ensureActive()   // cut short is fine, but the page being closed ends it
+        }
+        delay(900)
         tint.animateTo(0f, tween(900))
         target.onShown()
     }

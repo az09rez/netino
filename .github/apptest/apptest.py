@@ -373,8 +373,8 @@ def settings_search():
         tap(text=t(key))
         assert d(description=t("back")).wait(timeout=5), f"{key}: no page opened"
         assert d(text=t(page)).wait(timeout=5), f"{key}: not on the page {page}"
-        time.sleep(1)
-        assert d(text=t(key)).exists, f"{key} isn't in view on its page"
+        # Wherever the row is on a long page, it is scrolled to
+        assert d(text=t(key)).wait(timeout=5), f"{key} isn't in view on its page"
         if i in (0, 5):
             shot(f"{lang}-found-{key}")
         d.press("back")
