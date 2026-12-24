@@ -162,8 +162,13 @@ internal fun WarpTools(onMessage: (String) -> Unit) {
             Text(L.t("ذخیره", "Save"))
         }
     }
+    var ip by remember { mutableStateOf("auto") }
+    Choice(L.t("آدرس سرورهای جدید", "Address of new servers"), listOf("auto" to L.t("خودکار", "Auto"), "4" to "IPv4", "6" to "IPv6"), ip) { ip = it }
+    if (count > 0) OutlinedButton(enabled = search == null, onClick = {
+        Controller.checkWarpServers { ok, gone -> onMessage(L.t("${localDigits("$ok")} سالم • ${localDigits("$gone")} پاک شد", "$ok working • $gone removed")) }
+    }) { Text(L.t("بررسی و پاک کردن خراب‌ها", "Check, and remove dead ones")) }
     Button(enabled = search == null, shape = RoundedCornerShape(18.dp), modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp), onClick = {
-        Controller.connectWarp(fresh = true) { onMessage(if (it) L.t("WARP جدید ساخته و وصل شد", "New WARP made and connected") else L.t("WARP جدید ساخته نشد؛ گزارش را ببینید", "Couldn't make a new WARP; see the log")) }
+        Controller.connectWarp(fresh = true, ipv6 = when (ip) { "4" -> false; "6" -> true; else -> null }) { onMessage(if (it) L.t("WARP جدید ساخته و وصل شد", "New WARP made and connected") else L.t("WARP جدید ساخته نشد؛ گزارش را ببینید", "Couldn't make a new WARP; see the log")) }
     }) { androidx.compose.material3.Icon(NIcons.Add, null); Spacer(Modifier.width(6.dp)); Text(L.t("ساختن سرورهای WARP جدید", "Make new WARP servers")) }
 }
 
@@ -178,10 +183,10 @@ private fun listBackups(dir: String): List<BackupFile> =
         .sortedByDescending { it.lastModified() }.take(5).map(::BackupFile)
 
 /** Asks for a folder (Windows' own folder picker), starting at [start]. */
-private fun pickFolder(start: String): String? {
+internal fun pickFolder(start: String, title: String = L.t("پوشهٔ پشتیبان‌ها", "Backup folder")): String? {
     val c = javax.swing.JFileChooser(File(start).takeIf { it.isDirectory } ?: File(System.getProperty("user.home"))).apply {
         fileSelectionMode = javax.swing.JFileChooser.DIRECTORIES_ONLY
-        dialogTitle = L.t("پوشهٔ پشتیبان‌ها", "Backup folder")
+        dialogTitle = title
         isAcceptAllFileFilterUsed = false
     }
     return if (c.showDialog(null, L.t("انتخاب این پوشه", "Use this folder")) == javax.swing.JFileChooser.APPROVE_OPTION) c.selectedFile?.path else null
@@ -293,7 +298,7 @@ internal fun Backup(onMessage: (String) -> Unit) {
 private fun PasswordDialog(confirm: Boolean, note: String? = null, onDismiss: () -> Unit, onOk: (String) -> Unit) {
     var pw by remember { mutableStateOf("") }
     var pw2 by remember { mutableStateOf("") }
-    val ok = pw.length >= 4 && (!confirm || pw == pw2)
+    val ok = pw.length >= (if (confirm) 6 else 4) && (!confirm || pw == pw2)
     AlertDialog(
         onDismissRequest = onDismiss,
         title = { Text(L.t("رمز فایل پشتیبان", "Backup password")) },

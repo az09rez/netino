@@ -21,6 +21,7 @@ import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
@@ -75,26 +76,37 @@ internal val SETTINGS_CATS = listOf(
     SettingsCat("conn", NIcons.Lan, { L.t("اتصال", "Connection") }, { L.t("نوع اتصال، رفتار در ویندوز و اتصال هوشمند", "Connection type, how it behaves on Windows, smart connection") },
         both("اتصال نوع پراکسی سیستم تونل کامل ادمین قطع امن اجرا با ویندوز اتصال خودکار سینی اتصال دوباره تعویض خودکار سرور سایت‌های ایرانی تبلیغات",
             "connection type system proxy full tunnel TUN administrator kill switch start with windows connect on start tray reconnect switch servers automatically Iranian sites ads")),
+    SettingsCat("net", NIcons.Public, { L.t("DNS و شبکه", "DNS and network") }, { L.t("DNS، نشت IPv6، شبکهٔ محلی و وایرگارد", "DNS, IPv6 leaks, the local network and WireGuard") },
+        both("DNS دی ان اس شبکه نشت IPv6 محلی Mux وایرگارد MTU نویز آدرس تست", "DNS DoH network leak IPv6 local LAN Mux WireGuard MTU noise test address")),
     SettingsCat("anti", NIcons.ShieldPerson, { L.t("ضد فیلترینگ و WARP", "Anti-filtering and WARP") }, { L.t("وقتی اتصال سخت است اینجا را ببینید", "Look here when connecting is hard") },
         both("ضد فیلترینگ فرگمنت تکه آی‌پی تمیز کلودفلر WARP پلاس کلید ساختن", "anti-filtering fragment TLS clean IP Cloudflare WARP plus key create")),
-    SettingsCat("route", NIcons.AltRoute, { L.t("مسیر مستقیم", "Direct route") }, { L.t("برنامه‌ها و سایت‌هایی که بدون VPN باز شوند", "Programs and sites that skip the VPN") },
-        both("مسیر مستقیم برنامه‌ها سایت‌ها دامنه آی‌پی بدون VPN فهرست ایران geo", "direct route programs apps sites domains IPs outside the VPN split Iran lists geo")),
-    SettingsCat("share", NIcons.Share, { L.t("اشتراک با دستگاه‌ها", "Share with devices") }, { L.t("گوشی و لپ‌تاپ دیگر را هم وصل کنید", "Connect your phone and other devices too") },
+    SettingsCat("route", NIcons.AltRoute, { L.t("مسیریابی", "Routing") }, { L.t("چه برنامه‌ها و سایت‌هایی با VPN یا بدون آن باز شوند", "Which programs and sites use the VPN or skip it") },
+        both("مسیریابی روتینگ مسیر مستقیم برنامه‌ها سایت‌ها دامنه آی‌پی بدون VPN فهرست ایران geo", "routing direct route programs apps sites domains IPs outside the VPN split Iran lists geo ads")),
+    SettingsCat("auto", NIcons.History, { L.t("روشن و خاموش خودکار", "Automatic on / off") }, { L.t("با برنامه‌ها، شبکه‌ها و ساعت", "By program, by network, by the clock") },
+        both("روشن خاموش خودکار برنامه شبکه مورد اعتماد وای‌فای ساعت خاموشی سکوت زمان‌بندی", "automatic on off program network trusted Wi-Fi quiet hours schedule")),
+    SettingsCat("national", NIcons.PublicOff, { L.t("اینترنت ملی", "National internet") }, { L.t("آماده شدن برای قطعی، و اتصال هنگام آن", "Getting ready for a shutdown, and connecting during one") },
+        both("اینترنت ملی قطعی پل بستهٔ سرور", "national internet shutdown bridge server pack")),
+    SettingsCat("share", NIcons.Share, { L.t("اشتراک با دستگاه‌ها", "Share with devices") }, { L.t("اتصال یا خود نتینو را به دستگاه‌های دیگر بدهید", "Give the connection, or Netino itself, to other devices") },
         both("اشتراک گوشی دستگاه شبکه محلی وای‌فای QR رمز HTTP SOCKS ${Controller.LAN_HTTP} ${Controller.LAN_SOCKS}", "share phone devices local network Wi-Fi QR password HTTP SOCKS ${Controller.LAN_HTTP} ${Controller.LAN_SOCKS}")),
-    SettingsCat("privacy", NIcons.Lock, { L.t("حریم خصوصی و اعلان‌ها", "Privacy and notifications") }, { L.t("چه چیزی فرستاده می‌شود و چه وقت خبر بدهیم", "What is sent and when we tell you") },
-        both("حریم خصوصی لیست رایگان کمک اعلان ویندوز کلید میانبر", "privacy free list help notifications windows shortcut hotkey")),
+    SettingsCat("privacy", NIcons.Lock, { L.t("حریم خصوصی و اعلان‌ها", "Privacy and notifications") }, { L.t("قفل برنامه، پاک‌سازی و اعلان‌ها", "App lock, erasing and notifications") },
+        both("حریم خصوصی لیست رایگان کمک اعلان ویندوز کلید میانبر قفل رمز پاک کردن اسکرین‌شات", "privacy free list help notifications windows shortcut hotkey lock password erase wipe screenshot")),
     SettingsCat("backup", NIcons.Folder, { L.t("پشتیبان‌گیری", "Backup") }, { L.t("سرورها و تنظیمات در یک فایل رمزدار", "Servers and settings in one encrypted file") },
         both("پشتیبان بازگردانی فایل رمز nbk پوشه محل ذخیره", "backup restore file password nbk folder location save")),
     SettingsCat("debug", NIcons.ReceiptLong, { L.t("عیب‌یابی و گزارش", "Troubleshooting and log") }, { L.t("وقتی چیزی کار نمی‌کند", "When something doesn't work") },
         both("عیب‌یابی گزارش لاگ خطا کپی ارسال سازنده", "troubleshooting log errors copy report send developer")),
     SettingsCat("about", NIcons.SystemUpdate, { L.t("درباره و به‌روزرسانی", "About and updates") }, { L.t("نسخه و به‌روزرسانی", "Version and updates") },
         both("به‌روزرسانی درباره نسخه Xray", "updates about version Xray")),
+    SettingsCat("help", NIcons.Search, { L.t("راهنما", "Guide") }, { L.t("چطور وصل شویم، و اگر وصل نشد چه کنیم", "How to connect, and what to do when it doesn't") },
+        both("راهنما کمک آموزش چطور سؤال معرفی", "guide help how questions introduction")),
 )
+
+/** For the self-test, which draws them all. */
+fun settingsCategories(): List<String> = SETTINGS_CATS.map { it.id }
 
 @Composable
 fun SettingsScreen(onMessage: (String) -> Unit) {
     val cat by Ui.settingsCat.collectAsState()
-    var query by remember { mutableStateOf("") }
+    val query by Ui.settingsQuery.collectAsState()
     val cs = MaterialTheme.colorScheme
     BoxWithConstraints(Modifier.fillMaxSize()) {
         val wide = maxWidth >= 900.dp
@@ -103,19 +115,19 @@ fun SettingsScreen(onMessage: (String) -> Unit) {
                 horizontalArrangement = Arrangement.spacedBy(12.dp)) {
                 PageTitle(L.t("تنظیمات", "Settings"), Modifier.weight(1f))
                 // Finds a setting by any word on it (titles, descriptions, port numbers), in either language and spelling
-                SearchField(query, { query = it }, L.t("جست‌وجو در تنظیمات", "Search settings"), Modifier.widthIn(max = 300.dp).weight(1f, fill = false))
+                SearchField(query, { Ui.settingsQuery.value = it }, L.t("جست‌وجو در تنظیمات", "Search settings"), Modifier.widthIn(max = 300.dp).weight(1f, fill = false))
             }
             if (wide) Row(Modifier.weight(1f).fillMaxWidth()) {
                 Column(Modifier.width(248.dp).fillMaxHeight().verticalScroll(rememberScrollState()).padding(start = 12.dp, end = 12.dp, bottom = 16.dp),
                     verticalArrangement = Arrangement.spacedBy(2.dp)) {
-                    SETTINGS_CATS.forEach { c -> CategoryItem(c, on = query.isBlank() && c.id == cat, wide = true) { query = ""; Ui.settingsCat.value = c.id } }
+                    SETTINGS_CATS.forEach { c -> CategoryItem(c, on = query.isBlank() && c.id == cat, wide = true) { Ui.openSettings(c.id) } }
                 }
                 androidx.compose.material3.VerticalDivider(color = cs.outlineVariant)
                 CategoryContent(cat, query, onMessage, Modifier.weight(1f).fillMaxHeight())
             } else Column(Modifier.weight(1f).fillMaxWidth()) {
                 Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()).padding(horizontal = 16.dp, vertical = 4.dp),
                     horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                    SETTINGS_CATS.forEach { c -> CategoryItem(c, on = query.isBlank() && c.id == cat, wide = false) { query = ""; Ui.settingsCat.value = c.id } }
+                    SETTINGS_CATS.forEach { c -> CategoryItem(c, on = query.isBlank() && c.id == cat, wide = false) { Ui.openSettings(c.id) } }
                 }
                 CategoryContent(cat, query, onMessage, Modifier.weight(1f).fillMaxWidth())
             }
@@ -149,7 +161,7 @@ private fun CategoryContent(cat: String, query: String, onMessage: (String) -> U
     // The log fills the pane (it scrolls by itself)
     if (query.isBlank() && cat == "debug") { Box(modifier) { LogScreen(onMessage) }; return }
     val cards = settingCards(onMessage)
-    val shown = if (query.isBlank()) cards.filter { it.cat == cat } else cards.filter { matches(query, it.keys) }
+    val shown = if (query.isBlank()) cards.filter { it.cat == cat } else cards.filter { matches(query, it.keys + " " + indexKeys(it.id)) }
     val c = SETTINGS_CATS.first { it.id == cat }
     Column(modifier.verticalScroll(rememberScrollState()).padding(start = 24.dp, end = 24.dp, top = 8.dp, bottom = 24.dp),
         verticalArrangement = Arrangement.spacedBy(14.dp)) {
@@ -163,10 +175,11 @@ private fun CategoryContent(cat: String, query: String, onMessage: (String) -> U
     }
 }
 
-private class SettingCard(val cat: String, val keys: String, val content: @Composable () -> Unit)
+/** [id]: which entries of [SETTINGS_INDEX] are on it. */
+internal class SettingCard(val id: String, val cat: String, val keys: String, val content: @Composable () -> Unit)
 
-private fun settingCards(onMessage: (String) -> Unit): List<SettingCard> = listOf(
-    SettingCard("look", both("ظاهر زبان فارسی انگلیسی پوسته تیره روشن اندازه متن بزرگ خوانایی حرکت انیمیشن", "appearance language Persian English theme dark light text size larger reading motion animation")) {
+internal fun settingCards(onMessage: (String) -> Unit): List<SettingCard> = listOf(
+    SettingCard("look", "look", both("ظاهر زبان فارسی انگلیسی پوسته تیره روشن اندازه متن بزرگ خوانایی حرکت انیمیشن", "appearance language Persian English theme dark light text size larger reading motion animation")) {
         Card(L.t("ظاهر و دسترس‌پذیری", "Appearance and accessibility"), NIcons.Desktop) {
             val theme by Prefs.theme.collectAsState()
             val scale by Prefs.textScaleFlow.collectAsState()
@@ -179,10 +192,10 @@ private fun settingCards(onMessage: (String) -> Unit): List<SettingCard> = listO
                 reduce) { Prefs.setReduceMotion(it) }
         }
     },
-    SettingCard("conn", both("ویندوز نوع اتصال پراکسی سیستم تونل کامل ادمین قطع امن kill switch اجرا با روشن شدن ویندوز اتصال خودکار سینی اتصال دوباره", "Windows connection type system proxy full tunnel TUN administrator kill switch start with windows connect on start tray reconnect")) {
+    SettingCard("system", "conn", both("ویندوز نوع اتصال پراکسی سیستم تونل کامل ادمین قطع امن kill switch اجرا با روشن شدن ویندوز اتصال خودکار سینی اتصال دوباره", "Windows connection type system proxy full tunnel TUN administrator kill switch start with windows connect on start tray reconnect")) {
         WindowsCard(onMessage)
     },
-    SettingCard("conn", both("اتصال هوشمند تعویض خودکار سرور سایت‌های ایرانی تبلیغات واکنش", "smart connection switch servers automatically Iranian sites ads failover")) {
+    SettingCard("smart", "conn", both("اتصال هوشمند تعویض خودکار سرور واکنش باتری", "smart connection switch servers automatically failover battery")) {
         val s by Repository.settings.collectAsState()
         Card(L.t("اتصال هوشمند", "Smart connection"), NIcons.Bolt) {
             Toggle(L.t("تعویض خودکار سرور", "Switch servers automatically"),
@@ -196,13 +209,14 @@ private fun settingCards(onMessage: (String) -> Unit): List<SettingCard> = listO
                     "calm" to L.t("محافظه‌کار", "Calm"), "balanced" to L.t("متعادل", "Balanced"), "quick" to L.t("سریع", "Quick"),
                 ), mode) { mode = it; Controller.setFailoverMode(it) }
             }
-            Toggle(L.t("سایت‌های ایرانی مستقیم", "Iranian sites direct"), L.t("سایت‌های .ir و ایرانی بدون VPN باز می‌شوند", ".ir and Iranian sites open without the VPN"), s.iranDirect) { v ->
-                Repository.updateSettings { it.copy(iranDirect = v) }; Controller.reapply()
-            }
-            Toggle(L.t("مسدود کردن تبلیغات", "Block ads"), null, s.blockAds) { v -> Repository.updateSettings { it.copy(blockAds = v) }; Controller.reapply() }
+            Toggle(L.t("صرفه‌جویی باتری", "Battery saver"), L.t("وقتی لپ‌تاپ روی باتری است، بررسی‌های پس‌زمینه خیلی کمتر می‌شود", "While a laptop runs on its battery, far fewer background checks"),
+                s.batterySaver) { v -> Repository.updateSettings { it.copy(batterySaver = v) } }
         }
     },
-    SettingCard("anti", both("فرگمنت تکه‌تکه TLS فیلترینگ", "fragment fragmentation TLS filtering")) {
+    SettingCard("dns", "net", "") { Card("DNS", NIcons.Dns) { DnsSettings() } },
+    SettingCard("wg", "net", both("وایرگارد", "WireGuard")) { Card(L.t("وایرگارد", "WireGuard"), NIcons.Shield) { WireGuardSettings() } },
+    SettingCard("tune", "net", "") { Card(L.t("تنظیمات پیشرفتهٔ اتصال", "Advanced connection settings"), NIcons.Settings) { TuneSettings() } },
+    SettingCard("fragment", "anti", both("فرگمنت تکه‌تکه TLS فیلترینگ", "fragment fragmentation TLS filtering")) {
         val s by Repository.settings.collectAsState()
         Card(L.t("فرگمنت (تکه‌تکه کردن TLS)", "TLS fragmentation"), NIcons.ShieldPerson) {
             Text(L.t("بستهٔ اول تکه‌تکه فرستاده می‌شود تا فیلتر آن را نشناسد. «خودکار» فقط روی شبکه‌هایی که لازم دارند روشن می‌شود.",
@@ -212,27 +226,55 @@ private fun settingCards(onMessage: (String) -> Unit): List<SettingCard> = listO
                 s.fragmentMode.name) { v -> Repository.updateSettings { it.copy(fragmentMode = FragmentMode.valueOf(v)) }; Controller.reapply() }
         }
     },
-    SettingCard("anti", both("آی‌پی تمیز کلودفلر جست‌وجو اسکن", "clean IP Cloudflare scan")) { Card(L.t("آی‌پی تمیز کلودفلر", "Clean Cloudflare IP"), NIcons.Cloud) { CleanIp(onMessage) } },
-    SettingCard("anti", both("WARP پلاس کلید ساختن خروج", "WARP plus key create exit")) { Card("WARP", NIcons.Bolt) { WarpTools(onMessage) } },
-    SettingCard("route", both("مسیر مستقیم برنامه‌ها سایت‌ها دامنه آی‌پی بدون VPN", "direct programs apps sites domains IPs outside the VPN split")) {
-        Card(L.t("مسیر مستقیم (بدون VPN)", "Direct (outside the VPN)"), NIcons.AltRoute) { DirectSettings(onMessage) }
+    SettingCard("cdn", "anti", "") { Card(L.t("مسیر کلودفلر (CDN / ورکر)", "Cloudflare path (CDN / Worker)"), NIcons.AltRoute) { CdnPath(onMessage) } },
+    SettingCard("cleanip", "anti", both("آی‌پی تمیز کلودفلر جست‌وجو اسکن", "clean IP Cloudflare scan")) { Card(L.t("آی‌پی تمیز کلودفلر", "Clean Cloudflare IP"), NIcons.Cloud) { CleanIp(onMessage) } },
+    SettingCard("warp", "anti", both("WARP پلاس کلید ساختن خروج", "WARP plus key create exit")) { Card("WARP", NIcons.Bolt) { WarpTools(onMessage) } },
+    SettingCard("route", "route", both("مسیر مستقیم برنامه‌ها سایت‌ها دامنه آی‌پی بدون VPN", "direct programs apps sites domains IPs outside the VPN split")) {
+        Card(L.t("با VPN یا بدون VPN", "With or without the VPN"), NIcons.AltRoute) { DirectSettings(onMessage) }
     },
-    SettingCard("route", both("فهرست ایران geo دانلود به‌روزرسانی", "Iran lists geo download update")) { GeoCard(onMessage) },
-    SettingCard("share", both("اشتراک گوشی دستگاه شبکه محلی وای‌فای QR رمز HTTP SOCKS ${Controller.LAN_HTTP} ${Controller.LAN_SOCKS}", "share phone devices local network Wi-Fi QR password HTTP SOCKS ${Controller.LAN_HTTP} ${Controller.LAN_SOCKS}")) {
+    SettingCard("iran", "route", both("سایت‌های ایرانی مستقیم تبلیغات ردیاب", "Iranian sites direct ads trackers")) {
+        val s by Repository.settings.collectAsState()
+        Card(L.t("سایت‌های ایرانی و تبلیغات", "Iranian sites and ads"), NIcons.Public) {
+            Toggle(L.t("سایت‌های ایرانی مستقیم", "Iranian sites direct"), L.t("سایت‌های .ir و ایرانی بدون VPN باز می‌شوند", ".ir and Iranian sites open without the VPN"), s.iranDirect) { v ->
+                Repository.updateSettings { it.copy(iranDirect = v) }; Controller.reapply()
+            }
+            // Needs the ads list from the geo files (geoUpdatedAt changes with them)
+            val ads = s.geoUpdatedAt >= 0 && "category-ads-all" in XrayCore.geoSiteTags
+            Toggle(L.t("مسدود کردن تبلیغات و ردیاب‌ها", "Block ads and trackers"),
+                if (ads) null else L.t("فهرست ایران و تبلیغات لازم است: از کارت پایین دانلودش کنید.", "Needs the Iran and ads lists: download them in the card below."),
+                s.blockAds && ads, enabled = ads) { v -> Repository.updateSettings { it.copy(blockAds = v) }; Controller.reapply() }
+        }
+    },
+    SettingCard("geo", "route", both("فهرست ایران geo دانلود به‌روزرسانی", "Iran lists geo download update")) { GeoCard(onMessage) },
+    SettingCard("autoapps", "auto", "") { Card(L.t("اتصال با باز شدن برنامه‌ها", "Connect when programs open"), NIcons.Bolt) { AutoApps() } },
+    SettingCard("autonet", "auto", "") { Card(L.t("بر اساس شبکه", "By network"), NIcons.Lan) { AutoNetworks() } },
+    SettingCard("quiet", "auto", "") { Card(L.t("بر اساس ساعت", "By the clock"), NIcons.History) { QuietHours() } },
+    SettingCard("national", "national", both("اینترنت ملی قطعی", "national internet shutdown")) {
+        Column(verticalArrangement = Arrangement.spacedBy(14.dp)) {
+            Card(L.t("اینترنت ملی", "National internet"), NIcons.PublicOff) { NationalNow(onMessage) }
+            Card(L.t("آماده شدن تا اینترنت هست", "Get ready while the internet works"), NIcons.CheckCircle) { NationalReady(onMessage) }
+            Card(L.t("بستهٔ سرور", "Server pack"), NIcons.Folder) { ServerPack(onMessage) }
+        }
+    },
+    SettingCard("share", "share", both("اشتراک گوشی دستگاه شبکه محلی وای‌فای QR رمز HTTP SOCKS ${Controller.LAN_HTTP} ${Controller.LAN_SOCKS}", "share phone devices local network Wi-Fi QR password HTTP SOCKS ${Controller.LAN_HTTP} ${Controller.LAN_SOCKS}")) {
         Card(L.t("اشتراک با گوشی و دستگاه‌های دیگر", "Share with your phone and other devices"), NIcons.Lan) { LanSettings() }
     },
-    SettingCard("privacy", both("حریم خصوصی لیست رایگان کمک اعلان ویندوز کلید میانبر", "privacy free list help notifications windows shortcut hotkey")) {
+    SettingCard("offline", "share", "") { Card(L.t("دادن نتینو بدون اینترنت", "Give Netino without internet"), NIcons.PublicOff) { OfflineShareCard(onMessage) } },
+    SettingCard("lock", "privacy", "") { Card(L.t("قفل برنامه", "App lock"), NIcons.Lock) { LockSettings(onMessage) } },
+    SettingCard("privacy", "privacy", both("حریم خصوصی لیست رایگان کمک اعلان ویندوز کلید میانبر", "privacy free list help notifications windows shortcut hotkey")) {
         Card(L.t("حریم خصوصی و اعلان‌ها", "Privacy and notifications"), NIcons.Notifications) { Privacy() }
     },
-    SettingCard("backup", both("پشتیبان بازگردانی فایل رمز nbk پوشه محل ذخیره", "backup restore file password nbk folder location save")) { Card(L.t("پشتیبان‌گیری", "Backup"), NIcons.Folder) { Backup(onMessage) } },
-    SettingCard("debug", both("عیب‌یابی گزارش لاگ خطا کپی ارسال سازنده", "troubleshooting log errors copy report send developer")) {
+    SettingCard("wipe", "privacy", "") { Card(L.t("پاک‌سازی فوری", "Quick wipe"), NIcons.Delete) { Wipe(onMessage) } },
+    SettingCard("backup", "backup", both("پشتیبان بازگردانی فایل رمز nbk پوشه محل ذخیره", "backup restore file password nbk folder location save")) { Card(L.t("پشتیبان‌گیری", "Backup"), NIcons.Folder) { Backup(onMessage) } },
+    SettingCard("debug", "debug", both("عیب‌یابی گزارش لاگ خطا کپی ارسال سازنده", "troubleshooting log errors copy report send developer")) {
         Card(L.t("عیب‌یابی و گزارش", "Troubleshooting and log"), NIcons.ReceiptLong) {
             Text(L.t("رویدادهای اتصال، کپی گزارش شبکه و ارسال برای سازنده.", "Connection events, copy the network report, send it to the developer."),
                 style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
             OutlinedButton(onClick = { Ui.openSettings("debug") }) { Text(L.t("باز کردن گزارش", "Open the log")) }
         }
     },
-    SettingCard("about", both("به‌روزرسانی درباره نسخه Xray آزمایشی بتا", "updates about version Xray test beta")) {
+    SettingCard("guide", "help", both(guide().joinToString(" ") { it.first }, "guide help how")) { Card(L.t("راهنمای نتینو", "Netino guide"), NIcons.Search) { GuideCards() } },
+    SettingCard("about", "about", both("به‌روزرسانی درباره نسخه Xray آزمایشی بتا", "updates about version Xray test beta")) {
         Card(L.t("به‌روزرسانی و درباره", "Updates and about"), NIcons.SystemUpdate) {
             Text("Netino ${Updater.version.takeIf { it != "0" } ?: "dev"} • Xray ${XrayCore.version}" + if (Win.isAdmin) " • admin" else "",
                 style = MaterialTheme.typography.bodyMedium)
@@ -291,11 +333,13 @@ private fun WindowsCard(onMessage: (String) -> Unit) {
             }
             Surface(shape = RoundedCornerShape(16.dp), color = if (isDarkSurface()) MaterialTheme.colorScheme.surfaceContainerHigh else MaterialTheme.colorScheme.surfaceContainerLowest) {
                 Column(Modifier.padding(horizontal = 16.dp, vertical = 4.dp)) {
-                    if (tun) {
+                    if (tun || SystemProxy.supported) {
                         var kill by remember { mutableStateOf(Prefs.killSwitch) }
                         Toggle(L.t("قطع امن (Kill Switch)", "Kill switch"),
-                            L.t("اگر تونل قطع شود، اینترنت تا اتصال دوباره یا زدن «قطع» بسته می‌ماند؛ چیزی بیرون از VPN نمی‌رود.",
-                                "If the tunnel drops, the internet stays blocked until it reconnects or you disconnect: nothing leaves outside the VPN."),
+                            if (tun) L.t("اگر تونل قطع شود، اینترنت تا اتصال دوباره یا زدن «قطع» بسته می‌ماند؛ چیزی بیرون از VPN نمی‌رود. اگر خود نتینو بسته یا حذف شود، ویندوز حداکثر تا ۵ دقیقه بعد اینترنت را باز می‌کند.",
+                                "If the tunnel drops, the internet stays blocked until it reconnects or you disconnect: nothing leaves outside the VPN. If Netino itself crashes or is removed, Windows lifts the block within 5 minutes.")
+                            else L.t("اگر اتصال قطع شود، مرورگرها و برنامه‌هایی که از پراکسی استفاده می‌کنند منتظر می‌مانند و مستقیم وصل نمی‌شوند. اگر خود نتینو بسته یا حذف شود، پراکسی خودبه‌خود خاموش می‌شود. برای همهٔ برنامه‌ها، تونل کامل را انتخاب کنید.",
+                                "If the connection drops, browsers and programs that use the proxy wait instead of connecting directly. If Netino itself crashes or is removed, the proxy is turned off by itself. To cover every program, use the full tunnel."),
                             kill) { kill = it; Prefs.killSwitch = it; Controller.reapply() }
                     }
                     if (!tun && SystemProxy.supported) {
@@ -315,6 +359,13 @@ private fun WindowsCard(onMessage: (String) -> Unit) {
                     Toggle(L.t("اتصال دوباره بعد از قطع ناگهانی", "Reconnect after a drop"),
                         L.t("تا ۵ بار با فاصلهٔ بیشتر، اول همان سرورها و بعد سریع‌ترین", "Up to 5 tries with growing waits: the same servers first, then the fastest"),
                         reconnect) { reconnect = it; Prefs.autoReconnect = it }
+                    var stay by remember { mutableStateOf(Prefs.stayConnected) }
+                    Toggle(L.t("همیشه وصل بماند", "Stay connected"),
+                        L.t("با اجرای نتینو وصل می‌شود و بعد از هر قطعی، تا وقتی خودتان قطع نکنید، دوباره تلاش می‌کند", "Connects when Netino starts, and after a drop keeps trying until you disconnect"),
+                        stay) { stay = it; Prefs.stayConnected = it }
+                    val st by Repository.settings.collectAsState()
+                    Toggle(L.t("اتصال دوباره هنگام تغییر شبکه", "Reconnect on network change"), L.t("هنگام جابه‌جایی بین وای‌فای، کابل و هات‌اسپات", "When moving between Wi-Fi, cable and a hotspot"),
+                        st.reconnectOnNetworkChange) { v -> Repository.updateSettings { it.copy(reconnectOnNetworkChange = v) } }
                     var onStart by remember { mutableStateOf(Prefs.connectOnStart) }
                     Toggle(L.t("اتصال خودکار هنگام اجرا", "Connect when Netino starts"), null, onStart) { onStart = it; Prefs.connectOnStart = it }
                     if (Platform.hasTray) {
@@ -351,6 +402,11 @@ private fun GeoCard(onMessage: (String) -> Unit) {
                     progress = null
                 }
             }) { Text(L.t("دانلود / به‌روزرسانی", "Download / update")) }
+            if (p == null && XrayCore.hasGeoFiles) TextButton(onClick = {
+                GeoFiles.remove()
+                Repository.updateSettings { it.copy(geoUpdatedAt = -1, blockAds = false) }   // -1: removed on purpose, not fetched again at the next start
+                Controller.reapply()
+            }) { Text(L.t("حذف فهرست‌ها", "Remove the lists"), color = MaterialTheme.colorScheme.error) }
     }
 }
 
@@ -453,15 +509,15 @@ internal fun Card(title: String, icon: androidx.compose.ui.graphics.vector.Image
 }
 
 @Composable
-internal fun Toggle(title: String, desc: String?, checked: Boolean, onChange: (Boolean) -> Unit) {
-    Row(Modifier.fillMaxWidth().clip(RoundedCornerShape(12.dp)).toggleable(checked, role = Role.Switch, onValueChange = onChange)
+internal fun Toggle(title: String, desc: String?, checked: Boolean, enabled: Boolean = true, onChange: (Boolean) -> Unit) {
+    Row(Modifier.fillMaxWidth().clip(RoundedCornerShape(12.dp)).toggleable(checked, enabled = enabled, role = Role.Switch, onValueChange = onChange)
         .heightIn(min = 56.dp).padding(vertical = 4.dp), verticalAlignment = Alignment.CenterVertically) {
         Column(Modifier.weight(1f)) {
             Text(title, style = MaterialTheme.typography.bodyLarge, fontWeight = FontWeight.Medium)
             if (desc != null) Text(desc, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
         }
         Spacer(Modifier.size(12.dp))
-        Switch(checked = checked, onCheckedChange = null)
+        Switch(checked = checked, onCheckedChange = null, enabled = enabled)
     }
 }
 

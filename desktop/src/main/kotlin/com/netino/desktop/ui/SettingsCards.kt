@@ -30,6 +30,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.dp
+import com.netino.desktop.AppMode
 import com.netino.desktop.Controller
 import com.netino.desktop.L
 import com.netino.desktop.Lan
@@ -48,42 +49,23 @@ import java.security.SecureRandom
 @Composable
 fun DirectSettings(onMessage: (String) -> Unit) {
     // ---- programs ----
-    var apps by remember { mutableStateOf(Prefs.directApps) }
-    fun save(list: List<String>) { apps = list; Prefs.directApps = list; Controller.reapply() }
-    Text(L.t("برنامه‌هایی که مستقیم وصل می‌شوند (بانک‌ها، بازی‌های داخلی، …)", "Programs that connect directly (banks, local games, …)"),
-        style = MaterialTheme.typography.bodyLarge)
-    FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-        apps.forEach { a ->
-            InputChip(selected = false, onClick = { save(apps - a) }, label = { Text(a) },
-                trailingIcon = { Icon(NIcons.Close, L.t("حذف", "Remove"), Modifier.size(16.dp)) })
-        }
+    var mode by remember { mutableStateOf(Prefs.appMode) }
+    var direct by remember { mutableStateOf(Prefs.directApps) }
+    var only by remember { mutableStateOf(Prefs.vpnApps) }
+    Choice(L.t("برنامه‌ها", "Programs"), listOf(
+        AppMode.OFF.name to L.t("همه با VPN", "All via VPN"),
+        AppMode.BYPASS.name to L.t("این‌ها مستقیم", "These direct"),
+        AppMode.ONLY.name to L.t("فقط این‌ها با VPN", "Only these via VPN"),
+    ), mode.name) { v -> mode = AppMode.valueOf(v); Prefs.appMode = mode; Controller.reapply() }
+    if (mode != AppMode.OFF) {
+        Note(if (mode == AppMode.BYPASS) L.t("برنامه‌هایی که بدون VPN وصل می‌شوند (بانک‌ها، بازی‌های داخلی، …)", "Programs that connect without the VPN (banks, local games, …)")
+            else L.t("فقط این برنامه‌ها از VPN رد می‌شوند و بقیه مستقیم وصل می‌شوند. تا فهرست خالی است، همه با VPN می‌روند.",
+                "Only these programs go through the VPN; the rest connect directly. While the list is empty, everything uses the VPN."))
+        if (mode == AppMode.BYPASS) ProgramList(direct) { direct = it; Prefs.directApps = it; Controller.reapply() }
+        else ProgramList(only) { only = it; Prefs.vpnApps = it; Controller.reapply() }
+        Note(L.t("در پراکسی سیستم، فقط برنامه‌هایی را در بر می‌گیرد که از پراکسی استفاده می‌کنند؛ در تونل کامل همه را.",
+            "With the system proxy this covers the programs that use the proxy; in the full tunnel, all of them."))
     }
-    // The name box and "add" share a line; "from running programs" wraps below when the column is narrow
-    FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-        var typed by remember { mutableStateOf("") }
-        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            OutlinedTextField(typed, { typed = it }, singleLine = true, placeholder = { Text(if (Platform.isWindows) "game.exe" else "firefox") }, modifier = Modifier.widthIn(min = 140.dp, max = 220.dp))
-            OutlinedButton(onClick = {
-                val name = File(typed.trim()).name
-                if (name.isNotEmpty()) save(apps + (if (name.contains('.') || !Platform.isWindows) name else "$name.exe"))
-                typed = ""
-            }, modifier = Modifier.heightIn(min = 48.dp)) { Text(L.t("افزودن", "Add"), maxLines = 1) }
-        }
-        var menu by remember { mutableStateOf(false) }
-        Box {
-            OutlinedButton(onClick = { menu = true }, modifier = Modifier.heightIn(min = 48.dp)) {
-                Icon(NIcons.Add, null, Modifier.size(18.dp)); Spacer(Modifier.width(4.dp))
-                Text(L.t("از برنامه‌های در حال اجرا", "From running programs"), maxLines = 1)
-            }
-            DropdownMenu(menu, { menu = false }, Modifier.heightIn(max = 400.dp)) {
-                runningPrograms().filter { it !in apps }.forEach { p ->
-                    DropdownMenuItem(text = { Text(p) }, onClick = { menu = false; save(apps + p) })
-                }
-            }
-        }
-    }
-    Text(L.t("در هر دو حالت (پراکسی و تونل کامل) کار می‌کند.", "Works in both modes (proxy and full tunnel)."),
-        style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
 
     Spacer(Modifier.size(8.dp))
     // ---- sites / IPs (the same rules as the phone's split tunnelling) ----
@@ -118,7 +100,7 @@ fun DirectSettings(onMessage: (String) -> Unit) {
 }
 
 /** Programs running now (their exe names), Windows' own left out; on Linux the user's own programs by name. */
-private fun runningPrograms(): List<String> = if (Platform.isLinux) runCatching {
+internal fun runningPrograms(): List<String> = if (Platform.isLinux) runCatching {
     val user = ProcessHandle.current().info().user().orElse(null)
     ProcessHandle.allProcesses().toList()
         .filter { p -> user == null || p.info().user().orElse(null) == user }
