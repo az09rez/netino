@@ -295,7 +295,7 @@ def _():
 def _():
     # Another app downloads through the tunnel: the notification must show it as download
     dl = subprocess.Popen(["adb", "shell", "printf 'GET /100mb.test HTTP/1.0\\r\\nHost: cachefly.cachefly.net\\r\\n\\r\\n' | "
-                           "nc -w 10 cachefly.cachefly.net 80 > /dev/null"], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+                           "timeout 20 nc -w 10 cachefly.cachefly.net 80 > /dev/null"], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
     samples = []
     try:
         end = time.time() + 20
@@ -307,6 +307,9 @@ def _():
                 samples.append((bps(m.group(1)), bps(m.group(2)), text))
     finally:
         dl.kill()
+        # Killing adb on this side leaves nc running on the phone: stop it, or it keeps the tunnel busy for the next steps
+        sh("pkill -x nc; pkill -f cachefly")
+        until("the download stops", lambda: not sh("pidof nc"), 10)
     assert samples, f"no speed in the notification: {notification()}"
     down, up, text = max(samples)
     best_up = max(samples, key=lambda x: x[1])
