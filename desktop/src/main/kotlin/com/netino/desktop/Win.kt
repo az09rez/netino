@@ -52,6 +52,29 @@ object Win {
         }
     }
 
+    private interface User32Ex : com.sun.jna.Library {
+        fun SetWindowDisplayAffinity(hwnd: com.sun.jna.Pointer, affinity: Int): Boolean
+    }
+    private val user32: User32Ex? by lazy { if (!isWindows) null else runCatching { com.sun.jna.Native.load("user32", User32Ex::class.java) }.getOrNull() }
+
+    /** Leaves the window out of screenshots, recordings and screen sharing (Windows 10 2004+; black before that). */
+    fun setHiddenFromCapture(windowHandle: Long, hidden: Boolean): Boolean {
+        val u = user32 ?: return false
+        val hwnd = com.sun.jna.Pointer(windowHandle)
+        // WDA_EXCLUDEFROMCAPTURE (0x11), else WDA_MONITOR (1)
+        return runCatching { if (hidden) u.SetWindowDisplayAffinity(hwnd, 0x11) || u.SetWindowDisplayAffinity(hwnd, 1) else u.SetWindowDisplayAffinity(hwnd, 0) }.getOrDefault(false)
+    }
+
+    private interface Power : com.sun.jna.Library { fun GetSystemPowerStatus(status: com.sun.jna.Pointer): Boolean }
+    private val power: Power? by lazy { if (!isWindows) null else runCatching { com.sun.jna.Native.load("kernel32", Power::class.java) }.getOrNull() }
+
+    /** A laptop running on its battery now. */
+    fun onBattery(): Boolean = runCatching {
+        if (isWindows) { val m = com.sun.jna.Memory(12); (power?.GetSystemPowerStatus(m) ?: false) && m.getByte(0).toInt() == 0 }
+        else java.io.File("/sys/class/power_supply").listFiles().orEmpty()
+            .filter { java.io.File(it, "type").readText().trim() == "Mains" }.let { l -> l.isNotEmpty() && l.all { java.io.File(it, "online").readText().trim() == "0" } }
+    }.getOrDefault(false)
+
     /** PowerShell single-quoted string. */
     fun psQuote(s: String) = "'" + s.replace("'", "''") + "'"
 

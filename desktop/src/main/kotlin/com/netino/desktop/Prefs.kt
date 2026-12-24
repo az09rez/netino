@@ -12,6 +12,7 @@ object Prefs {
 
     private fun save() = runCatching { file.outputStream().use { p.store(it, null) } }
     private fun bool(key: String, def: Boolean) = p.getProperty(key)?.toBooleanStrictOrNull() ?: def
+    private fun list(key: String) = p.getProperty(key, "").split('|').map { it.trim() }.filter { it.isNotEmpty() }
     private fun set(key: String, v: Any) { p.setProperty(key, v.toString()); save() }
 
     /** Persian or English; until the user picks one, Windows' display language decides. The UI recomposes on change. */
@@ -33,7 +34,10 @@ object Prefs {
         get() = _tun.value
         set(v) { _tun.value = v; set("tunMode", v) }
 
-    /** Full tunnel only: if the tunnel drops, Windows Firewall keeps everything from leaving outside it. */
+    /**
+     * If the connection drops, nothing goes out around it. Full tunnel: Windows Firewall blocks everything. System proxy:
+     * the proxy setting stays on Netino, so browsers and programs that follow it wait instead of going out directly.
+     */
     var killSwitch: Boolean
         get() = bool("killSwitch", false)
         set(v) = set("killSwitch", v)
@@ -63,6 +67,11 @@ object Prefs {
     val reduceMotionFlow: StateFlow<Boolean> = _reduceMotion
     fun setReduceMotion(v: Boolean) { _reduceMotion.value = v; set("reduceMotion", v) }
 
+    /** The folder backups are saved to (and listed from); Documents\Netino until the user picks another. */
+    private val _backupDir = MutableStateFlow(p.getProperty("backupDir")?.takeIf { it.isNotBlank() } ?: defaultBackupDir())
+    val backupDirFlow: StateFlow<String> = _backupDir
+    fun setBackupDir(v: String) { _backupDir.value = v; set("backupDir", v) }
+
     /** The last server that connected and when ("id|millis"), for the home page's "last connection". */
     var lastConnection: String
         get() = p.getProperty("lastConnection", "")
@@ -77,6 +86,53 @@ object Prefs {
     var directApps: List<String>
         get() = p.getProperty("directApps", "").split('|').map { it.trim() }.filter { it.isNotEmpty() }
         set(v) = set("directApps", v.distinct().joinToString("|"))
+
+    /** Programs the VPN is for: all, all but [directApps], or only [vpnApps]. */
+    var appMode: AppMode
+        get() = p.getProperty("appMode")?.let { m -> AppMode.entries.firstOrNull { it.name == m } } ?: AppMode.BYPASS
+        set(v) = set("appMode", v.name)
+    /** Programs (exe names) that are the only ones going through Netino, in [AppMode.ONLY]. */
+    var vpnApps: List<String>
+        get() = list("vpnApps")
+        set(v) = set("vpnApps", v.distinct().joinToString("|"))
+
+    /** Connect while one of these programs (exe names) runs. */
+    var autoApps: List<String>
+        get() = list("autoApps")
+        set(v) = set("autoApps", v.distinct().joinToString("|"))
+    /** Networks the user trusts (home, work), as [com.netino.vpn.data.NetKey] names them. */
+    var trustedNets: List<String>
+        get() = list("trustedNets")
+        set(v) = set("trustedNets", v.distinct().joinToString("|"))
+    var autoOnUntrusted: Boolean
+        get() = bool("autoOnUntrusted", false)
+        set(v) = set("autoOnUntrusted", v)
+    var autoOffTrusted: Boolean
+        get() = bool("autoOffTrusted", false)
+        set(v) = set("autoOffTrusted", v)
+
+    /** Always-on: never give up reconnecting, and connect when Netino starts. */
+    var stayConnected: Boolean
+        get() = bool("stayConnected", false)
+        set(v) = set("stayConnected", v)
+
+    /** The app lock's password, as a salted hash ([AppLock]); empty = no lock. */
+    var lockHash: String
+        get() = p.getProperty("lockHash", "")
+        set(v) = set("lockHash", v)
+
+    /** Netino's window is left out of screenshots, recordings and screen sharing. */
+    private val _hideScreen = MutableStateFlow(bool("hideScreen", false))
+    val hideScreenFlow: StateFlow<Boolean> = _hideScreen
+    fun setHideScreen(v: Boolean) { _hideScreen.value = v; set("hideScreen", v) }
+
+    /** Erase all data: back to a fresh install, except the language. */
+    fun wipe() {
+        val lang = p.getProperty("lang")
+        p.clear(); lang?.let { p.setProperty("lang", it) }; save()
+        _tun.value = false; _hideScreen.value = false; _backupDir.value = defaultBackupDir()
+        _textScale.value = 1f; _reduceMotion.value = false; _theme.value = "system"
+    }
 
     /** Windows notifications: connection dropped, server switched, subscription running out, update. */
     var notifications: Boolean
@@ -109,6 +165,13 @@ object Prefs {
 
     /** Whether the window is on screen (the live speed updates less often while hidden). */
     @Volatile var windowVisible = true
+}
+
+/** Documents\Netino (Windows' Documents folder, even when it has been moved, e.g. to OneDrive). */
+private fun defaultBackupDir(): String {
+    val docs = runCatching { javax.swing.filechooser.FileSystemView.getFileSystemView().defaultDirectory }.getOrNull()
+        ?: File(System.getProperty("user.home"), "Documents")
+    return File(docs, "Netino").path
 }
 
 /**

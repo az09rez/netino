@@ -69,6 +69,20 @@ object SelfTest {
                 XrayCore.stop()
             }
         }
+        if (Platform.isWindows) check("proxy guard") {
+            // Netino gone while the proxy is on: the guard alone turns it off, and the next start puts the old setting back
+            val before = SystemProxy.current()
+            try {
+                SystemProxy.enable(port)
+                val gone = ProcessBuilder("cmd", "/c", "exit").start().also { it.waitFor() }.pid()
+                val p = ProxyGuard.watch(gone, "no-such-program")
+                val ended = p.waitFor(60, java.util.concurrent.TimeUnit.SECONDS)
+                val after = SystemProxy.current()
+                SystemProxy.disable()
+                val back = SystemProxy.current()
+                "ended $ended, after $after, restored $back".also { require(ended && after?.proxyOn == false && back?.flags == before?.flags) { it } }
+            } finally { SystemProxy.disable() }
+        }
         check("fragment core") { (LocalRoutes.withFragmentCore { "socks ${it.port}" } ?: error("didn't start")) }
         check("offline delay") {
             val s = LinkParser.parse("vless://11111111-2222-3333-4444-555555555555@127.0.0.1:9?encryption=none&security=tls&sni=example.com&type=ws#t")!!
@@ -86,9 +100,12 @@ object SelfTest {
             check("update channel") { "${UpdateChannel.current.tagPrefix} ${UpdateChannel.current.installedSuffix} portable=${Updater.portable}".also { require(UpdateChannel.current == UpdateChannel.LINUX) } }
             return failures
         }
+        check("administrator") { "elevated ${Win.isAdmin}, token ${Elevation.token()}".also { require(Win.isAdmin && Elevation.token() != null) { it } } }
+        check("autostart") { autostartTest() }
         val iface = Win.defaultInterface()
         check("default interface") { iface ?: error("not found") }
         check("full tunnel") { tunTest(iface) }
+        check("kill switch recovery") { recoveryTest() }
         return failures
     }
 
@@ -108,6 +125,23 @@ object SelfTest {
         return "HTTP $code through xray; set $set; restored $after (was $before)".also {
             require(set != null && "127.0.0.1" in set && "$port" in set && after == before) { it }
         }
+    }
+
+    /** "Start with Windows" of an older version (a Run key) becomes a logon task with administrator rights, and goes when turned off. */
+    private fun autostartTest(): String {
+        if (!Autostart.available || Autostart.enabled) return "skipped (not a packaged copy, or in use)"
+        val run = "Software\\Microsoft\\Windows\\CurrentVersion\\Run"
+        val hkcu = com.sun.jna.platform.win32.WinReg.HKEY_CURRENT_USER
+        try {
+            Autostart.runKeyOn("\"${Win.launcher}\" --tray")
+            Autostart.refresh()
+            val old = com.sun.jna.platform.win32.Advapi32Util.registryValueExists(hkcu, run, "Netino")
+            val task = ProcessBuilder("schtasks.exe", "/query", "/tn", "Netino", "/xml").start().inputStream.readAllBytes().toString(Charsets.ISO_8859_1).replace("\u0000", "")
+            val on = Autostart.enabled
+            Autostart.enabled = false
+            val good = "HighestAvailable" in task && "PT0S" in task && "--tray" in task && "<DisallowStartIfOnBatteries>false" in task
+            return "on $on, run key left $old, task right $good, off ${!Autostart.enabled}".also { require(on && !old && good && !Autostart.enabled) { "$it: $task" } }
+        } finally { Autostart.enabled = false }
     }
 
     /** WARP from scratch, as the WARP button does: an account, an endpoint scan, then real traffic through it. */
@@ -170,6 +204,26 @@ object SelfTest {
             runCatching { KillSwitch.disable() }
             XrayCore.outboundInterface = null
             XrayCore.stop()
+        }
+    }
+
+    /** Netino gone while the block is on (a crash, an uninstall): the scheduled task alone has to bring the internet back. */
+    private fun recoveryTest(): String {
+        require(Win.isAdmin) { "not administrator" }
+        // A process that has ended: what the task sees after a crash
+        val gone = ProcessBuilder("cmd", "/c", "exit").start().also { it.waitFor() }.pid()
+        try {
+            KillSwitch.enable(gone)
+            val blocked = !psFetch()
+            Win.powershell("Start-ScheduledTask -TaskName '${KillSwitch.TASK}'")
+            var back = false
+            for (i in 0 until 20) { Thread.sleep(2000); if (psFetch()) { back = true; break } }
+            Thread.sleep(3000)   // the task removes itself last
+            val task = Win.powershell("@(Get-ScheduledTask -TaskName '${KillSwitch.TASK}' -ErrorAction SilentlyContinue).Count").trim()
+            val left = KillSwitch.leftOver()
+            return "blocked $blocked, internet back $back, tasks left $task, block left $left".also { require(blocked && back && task == "0" && !left) { it } }
+        } finally {
+            runCatching { KillSwitch.disable() }
         }
     }
 

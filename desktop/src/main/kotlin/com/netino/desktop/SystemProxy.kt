@@ -18,6 +18,8 @@ object SystemProxy {
     /** Local and private addresses never go through the proxy. */
     private const val BYPASS = "localhost;127.*;10.*;172.16.*;172.17.*;172.18.*;172.19.*;172.20.*;172.21.*;172.22.*;" +
         "172.23.*;172.24.*;172.25.*;172.26.*;172.27.*;172.28.*;172.29.*;172.30.*;172.31.*;192.168.*;<local>"
+    /** "Bypass the local network" turned off: only this computer itself. */
+    private const val BYPASS_SELF = "localhost;127.*"
 
     val supported get() = Win.isWindows || LinuxProxy.available
 
@@ -95,7 +97,7 @@ object SystemProxy {
     }
 
     /** Points Windows at the local HTTP proxy on [httpPort]; throws if Windows doesn't take it. */
-    fun enable(httpPort: Int) {
+    fun enable(httpPort: Int, bypassLan: Boolean = true) {
         if (Platform.isLinux) return LinuxProxy.enable(httpPort, Controller.LOCAL_SOCKS)
         if (!supported) return
         val ours = "127.0.0.1:$httpPort"
@@ -104,11 +106,13 @@ object SystemProxy {
         if (before != null && !(before.proxyOn && before.server == ours)) {
             Store.write("proxy_saved", listOf(before.flags.toString(), before.server.orEmpty(), before.bypass.orEmpty(), before.pac.orEmpty()).joinToString("\n"))
         }
+        // Its way back first (see there); without it the proxy still works, as before
+        runCatching { ProxyGuard.on(ours) }.onFailure { Controller.log("Proxy guard: ${it.message}") }
         // Proxy only: no auto-detect / PAC, which would be tried first and could send traffic around Netino
-        apply(Setting(TYPE_DIRECT or TYPE_PROXY, ours, BYPASS, null))
+        apply(Setting(TYPE_DIRECT or TYPE_PROXY, ours, if (bypassLan) BYPASS else BYPASS_SELF, null))
         Store.write("proxy_ours", ours)
         val now = current()
-        check(now != null && now.proxyOn && now.server == ours) { "the Windows proxy setting didn't change" }
+        check(now != null && now.proxyOn && now.server == ours) { L.t("تنظیم پراکسی ویندوز عوض نشد؛ شاید برنامهٔ دیگری آن را نگه داشته است", "The Windows proxy setting didn't change; another program may be holding it") }
     }
 
     /** Puts back what was there before (only if the setting still points at Netino). */
@@ -117,7 +121,9 @@ object SystemProxy {
         if (!supported) return
         val ours = Store.read("proxy_ours") ?: return
         val now = current()
-        if (now == null || (now.proxyOn && now.server == ours)) {
+        // Turned off by the guard after a crash: what was there before Netino still has to come back
+        val guarded = now != null && !now.proxyOn && Store.read(ProxyGuard.FIRED) != null
+        if (now == null || guarded || (now.proxyOn && now.server == ours)) {
             val saved = Store.read("proxy_saved")?.split('\n')
             val restored = saved?.let { Setting(it[0].toIntOrNull() ?: TYPE_DIRECT, it.getOrNull(1), it.getOrNull(2), it.getOrNull(3)?.ifEmpty { null }) }
                 // Nothing saved: no proxy, auto-detect on (Windows' default)
@@ -126,5 +132,6 @@ object SystemProxy {
             apply(if (restored.proxyOn && restored.server == ours) restored.copy(flags = restored.flags and TYPE_PROXY.inv()) else restored)
         }
         Store.delete("proxy_ours")
+        ProxyGuard.off()
     }
 }

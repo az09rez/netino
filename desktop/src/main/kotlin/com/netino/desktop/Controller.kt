@@ -45,6 +45,9 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.update
+import kotlinx.coroutines.flow.SharingStarted
+import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
@@ -148,6 +151,7 @@ object Controller {
     private const val AUTO_SWITCH_GAP_MS = 5 * 60_000L
     private const val AUTO_SWITCH_CANDIDATES = 40
     const val STAGE_WARP = 20
+    private const val STAY_EVERY_MS = 120_000L
     const val TUN_NAME = "Netino"
     /** This computer's own proxy (system proxy, programs set by hand). */
     const val LOCAL_SOCKS = 10808
@@ -172,7 +176,7 @@ object Controller {
         // A crash last time may have left Windows pointing at a proxy that no longer exists
         runCatching { SystemProxy.disable() }
         // ... or the firewall blocking everything (kill switch); without administrator rights it can't be undone here
-        if (KillSwitch.active) runCatching { KillSwitch.disable() }.onFailure { _killStuck.value = true }
+        if (KillSwitch.leftOver()) runCatching { KillSwitch.disable() }.onFailure { _killStuck.value = true }
     }
 
     fun log(text: String) = _log.update { (it + LogEvent(System.currentTimeMillis(), text)).takeLast(300) }
@@ -212,6 +216,7 @@ object Controller {
      * few seconds) runs behind it. A connect started meanwhile waits for it, so the two never overlap.
      */
     fun disconnect() {
+        userStopped = true
         monitorJob?.cancel()
         cancelSearch()
         connectJob?.cancel()
@@ -247,16 +252,26 @@ object Controller {
         Repository.persistUsage()
     }
 
+    /**
+     * The kill switch in system-proxy mode: once connected with it on, the proxy setting stays on Netino through drops,
+     * reconnects and server switches, so what follows it can't go out directly. Lifted like the firewall's block.
+     */
+    private val _proxyHeld = MutableStateFlow(false)
+    val proxyHeld: StateFlow<Boolean> = _proxyHeld.asStateFlow()
+    /** The user pressed disconnect since the last start: nothing brings the connection back by itself. */
+    @Volatile private var userStopped = false
+
     private val _killStuck = MutableStateFlow(false)
     /** The kill switch is on and couldn't be released (Netino runs without administrator rights). */
     val killStuck: StateFlow<Boolean> = _killStuck.asStateFlow()
 
     /** Lets traffic out again; the kill switch only comes off when the user disconnects or exits. */
     fun releaseKillSwitch() {
+        if (_proxyHeld.value) { _proxyHeld.value = false; runCatching { SystemProxy.disable() } }
         if (!KillSwitch.active) { _killStuck.value = false; return }
         runCatching { KillSwitch.disable() }
             .onSuccess { _killStuck.value = false; log(L.t("قطع امن خاموش شد", "Kill switch off")) }
-            .onFailure { _killStuck.value = true; log(L.t("قطع امن خاموش نشد: ${it.message}", "Couldn't turn the kill switch off: ${it.message}")) }
+            .onFailure { _killStuck.value = true; log(L.t("قطع امن خاموش نشد: ${Problems.text(it)}", "Couldn't turn the kill switch off: ${Problems.text(it)}")) }
     }
 
     /**
@@ -341,7 +356,7 @@ object Controller {
             }
             throw e
         } catch (e: Throwable) {
-            val msg = e.message ?: e.javaClass.simpleName
+            val msg = Problems.text(e)
             log(L.t("خطا: $msg", "Error: $msg"))
             NetReport.add("Connect failed (${first.name}): $msg")
             rollback(epoch)
@@ -371,26 +386,30 @@ object Controller {
         move(ConnState.Error(L.t("اتصال قطع شد", "the connection dropped")), "drop")
         _exit.value = null; _health.value = null
         _traffic.value = Traffic()
-        if (Prefs.autoReconnect && pool.isNotEmpty()) startReconnect(pool)
+        if ((Prefs.autoReconnect || Prefs.stayConnected) && pool.isNotEmpty()) startReconnect(pool)
         else notifyDropped()
     }
 
+    /** The kill switch is holding traffic back now (firewall or proxy). */
+    val blocking get() = KillSwitch.active || _proxyHeld.value
+
     private fun notifyDropped() = notify(L.t("اتصال نتینو قطع شد", "Netino disconnected"),
-        if (KillSwitch.active) L.t("قطع امن اینترنت را بسته نگه داشته است", "The kill switch keeps the internet blocked")
+        if (blocking) L.t("قطع امن اینترنت را بسته نگه داشته است", "The kill switch keeps the internet blocked")
         else L.t("برنامه‌ها حالا بدون VPN وصل می‌شوند", "Programs now connect without the VPN"),
-        listOfNotNull(fastestAction(), if (KillSwitch.active) L.t("باز کردن اینترنت", "Release the internet") to Commands.RELEASE else null))
+        listOfNotNull(fastestAction(), if (blocking) L.t("باز کردن اینترنت", "Release the internet") to Commands.RELEASE else null))
 
     /** The reconnect countdown, as the machine's activity: pressing connect or disconnect ends it. */
     private fun startReconnect(pool: List<Server>) {
         machine.begin("reconnect", onEnd = { _reconnect.value = null }) {
             while (true) {
-                val wait = reconnectPolicy.next() ?: break
+                // "Stay connected": after the usual tries, a try every two minutes for as long as it takes
+                val wait = reconnectPolicy.next() ?: if (Prefs.stayConnected) { reconnectPolicy.reset(); STAY_EVERY_MS } else break
                 val n = reconnectPolicy.attempts
                 _reconnect.value = Reconnect(n, reconnectPolicy.maxAttempts, System.currentTimeMillis() + wait)
                 log(L.t("اتصال دوباره ${n} از ${reconnectPolicy.maxAttempts} تا ${wait / 1000} ثانیهٔ دیگر", "Reconnect $n of ${reconnectPolicy.maxAttempts} in ${wait / 1000} s"))
                 delay(wait)
                 // The same servers twice, then whichever answers now
-                val ok = if (n <= 2) connectPool(pool) && tunnelDelay() > 0 else fastConnect(Repository.fastestCandidates()) && tunnelDelay() > 0
+                val ok = if (n <= 2 && pool.isNotEmpty()) connectPool(pool) && tunnelDelay() > 0 else fastConnect(Repository.fastestCandidates()) && tunnelDelay() > 0
                 if (ok) {
                     log(L.t("دوباره وصل شد", "Reconnected"))
                     notify(L.t("نتینو دوباره وصل شد", "Netino reconnected"), (state.value as? ConnState.Connected)?.server?.name.orEmpty())
@@ -403,6 +422,17 @@ object Controller {
             }
             reconnectPolicy.reset()
             notifyDropped()
+        }
+    }
+
+    /** Connects when Netino starts; with "stay connected", keeps trying (the network may not be up yet at sign-in). */
+    fun connectAtStart() {
+        userStopped = false
+        connectFastestOrSelected()
+        if (Prefs.stayConnected) scope.launch {
+            delay(3_000)
+            withTimeoutOrNull(3 * 60_000L) { while (machine.running != null || _state.value is ConnState.Connecting) delay(1_000) }
+            if (!userStopped && _state.value !is ConnState.Connected && !searching) startReconnect(listOfNotNull(Repository.selectedServer()))
         }
     }
 
@@ -490,7 +520,7 @@ object Controller {
         XrayVpnService.activeKeys = (pool + listOfNotNull(exit)).flatMapTo(mutableSetOf()) { WireGuardCore.keys(it) }
         exit?.let { log("WARP exit: ${s.warpExit.name} through ${it.name}") }
         if (!tun && Prefs.systemProxy) {
-            SystemProxy.enable(LOCAL_HTTP)
+            SystemProxy.enable(LOCAL_HTTP, s.bypassLan)
             if (SystemProxy.supported) log(L.t("پراکسی ${Platform.nameFa} تنظیم شد: 127.0.0.1:$LOCAL_HTTP", "${Platform.nameEn} proxy set: 127.0.0.1:$LOCAL_HTTP"))
             else log(L.t("تنظیم پراکسی این میزکار پیدا نشد؛ برنامه‌ها را دستی روی 127.0.0.1:$LOCAL_HTTP (HTTP) یا $LOCAL_SOCKS (SOCKS5) بگذارید",
                 "This desktop's proxy setting wasn't found; set programs by hand to 127.0.0.1:$LOCAL_HTTP (HTTP) or $LOCAL_SOCKS (SOCKS5)"))
@@ -500,11 +530,13 @@ object Controller {
             log(L.t("اشتراک با دستگاه‌های دیگر: ${Lan.addresses().joinToString()} (HTTP $LAN_HTTP • SOCKS $LAN_SOCKS)",
                 "Shared with other devices: ${Lan.addresses().joinToString()} (HTTP $LAN_HTTP • SOCKS $LAN_SOCKS)"))
         }
-        // Kill switch: only with the full tunnel (the proxy mode has no tunnel to keep traffic in)
+        // Kill switch: the firewall with the full tunnel, the proxy setting held with the system proxy
+        val hold = !tun && Prefs.killSwitch && Prefs.systemProxy && SystemProxy.supported
         if (tun && Prefs.killSwitch) runCatching { KillSwitch.enable() }
             .onSuccess { log(L.t("قطع امن روشن است: اگر تونل قطع شود، اینترنت بسته می‌ماند", "Kill switch on: if the tunnel drops, the internet stays blocked")) }
-            .onFailure { log(L.t("قطع امن روشن نشد: ${it.message}", "Kill switch failed: ${it.message}")) }
+            .onFailure { log(L.t("قطع امن روشن نشد: ${Problems.text(it)}", "Kill switch failed: ${Problems.text(it)}")) }
         else if (KillSwitch.active) releaseKillSwitch()
+        _proxyHeld.value = hold
     }
 
     /**
@@ -548,27 +580,14 @@ object Controller {
         val out = root.toMutableMap<String, JsonElement>()
         out["inbounds"] = JsonArray(inbounds)
         out["metrics"] = buildJsonObject { put("tag", "metrics"); put("listen", "127.0.0.1:$metrics") }
-        // Programs that go direct (banks, games, ...): Xray finds which program opened each connection. Only this
-        // computer's own inbounds: the probe must keep measuring the proxy, and other devices aren't programs here.
-        val direct = Prefs.directApps
-        if (direct.isNotEmpty()) {
-            val routing = root["routing"]!!.jsonObject
-            val rules = routing["rules"]!!.jsonArray.toMutableList()
-            val rule = buildJsonObject {
-                put("inboundTag", JsonArray(listOfNotNull(XrayConfigBuilder.IN_TAG, "in-http", if (tun) "in-socks" else null).map(::JsonPrimitive)))
-                put("process", JsonArray(direct.map(::JsonPrimitive)))
-                put("outboundTag", "direct")
-            }
-            // After the probe / LAN guard rules, before everything else
-            val at = rules.indexOfFirst { r -> r.jsonObject["inboundTag"]?.jsonArray?.any { it.jsonPrimitive.content == XrayConfigBuilder.IN_TAG } == true }
-            rules.add(if (at < 0) rules.size else at, rule)
-            out["routing"] = JsonObject(routing + ("rules" to JsonArray(rules)))
-        }
+        // Per program: some go direct (banks, games, ...), or only some use the VPN
+        val local = listOfNotNull(XrayConfigBuilder.IN_TAG, "in-http", if (tun) "in-socks" else null)
+        out["routing"] = AppRules.apply(root["routing"]!!.jsonObject, Prefs.appMode, if (Prefs.appMode == AppMode.ONLY) Prefs.vpnApps else Prefs.directApps, local)
         return JsonObject(out).toString()
     }
 
     private fun cleanup() {
-        runCatching { SystemProxy.disable() }
+        if (!_proxyHeld.value) runCatching { SystemProxy.disable() }
         XrayCore.stop()
         XrayCore.outboundInterface = null
         XrayVpnService.probe = null
@@ -584,10 +603,10 @@ object Controller {
     }
 
     /** WARP: saved accounts first (connect at once, check in the background), else new ones. */
-    fun connectWarp(fresh: Boolean = false, onDone: (Boolean) -> Unit = {}) {
+    fun connectWarp(fresh: Boolean = false, ipv6: Boolean? = null, onDone: (Boolean) -> Unit = {}) {
         if (busy()) return
         machine.begin("warp") {
-            val ok = try { warp(if (Prefs.warpInWarp) Warp.Mode.WARP_IN_WARP else Warp.Mode.WARP, null, fresh) } finally { clearSearch() }
+            val ok = try { warp(if (Prefs.warpInWarp) Warp.Mode.WARP_IN_WARP else Warp.Mode.WARP, ipv6, fresh) } finally { clearSearch() }
             onDone(ok)
         }
     }
@@ -686,7 +705,7 @@ object Controller {
         } catch (e: CancellationException) {
             throw e
         } catch (e: Throwable) {
-            log(L.t("ساخت WARP نشد: ${e.message}", "WARP failed: ${e.message}"))
+            log(L.t("ساخت WARP نشد: ${Problems.text(e)}", "WARP failed: ${Problems.text(e)}"))
             NetReport.add("WARP failed: ${e.message ?: e.javaClass.simpleName}")
             return false
         }
@@ -694,6 +713,34 @@ object Controller {
         Repository.addServers(found)
         log(L.t("${found.size} سرور WARP اضافه شد", "${found.size} WARP servers added"))
         return connectLive(found)
+    }
+
+    /** The WARP section's check: tests the saved ones and deletes those that don't answer. [onDone]: how many work, how many went. */
+    fun checkWarpServers(onDone: (Int, Int) -> Unit) {
+        if (busy()) return
+        machine.begin("test") {
+            val saved = Repository.servers.value.filter { it.subscriptionId == Warp.SUB }
+            reporter()(SearchProgress(1, 0, saved.size))
+            try { val live = checkWarp(saved); onDone(live.size, saved.size - live.size) } finally { clearSearch() }
+        }
+    }
+
+    /**
+     * Which way to Cloudflare gets through on this network, now: every method on a few Cloudflare configs.
+     * [onDone]: how many configs there were to test with, and the outcome (null: none got through).
+     */
+    fun detectCdn(onDone: (Int, CdnDetector.Outcome?) -> Unit) {
+        if (busy()) return
+        machine.begin("cdn") {
+            reporter()(SearchProgress(0, 0, 0))
+            try {
+                CdnDetector.markCloudflare(Repository.servers.value)
+                val list = Repository.servers.value.filter(XrayConfigBuilder::isCdn)
+                val r = if (list.isEmpty()) null else CdnDetector.detect(list, Repository.settings.value)
+                r?.let { NetReport.add("Firewall check: ${it.method.name} chosen") }
+                onDone(list.size, r)
+            } finally { clearSearch() }
+        }
     }
 
     private suspend fun checkWarp(saved: List<Server>): List<Server> {
@@ -717,13 +764,13 @@ object Controller {
         SpeedProbe.delay(ep.port, ep.user, ep.pass, Repository.settings.value.testUrl)
     }
 
-    /** Tests [servers] (real delay) and records the results; for the Servers page. */
-    fun testServers(servers: List<Server>) {
+    /** Tests [servers] and records the results, for the Servers page: the real delay through each, or a quick ping of its address. */
+    fun testServers(servers: List<Server>, real: Boolean = true) {
         if (searching || servers.isEmpty()) return
         machine.begin("test") {
             val rep = reporter()
             try {
-                Pinger.measureAll(servers, Repository.settings.value, real = true,
+                Pinger.measureAll(servers, Repository.settings.value, real = real,
                     onProgress = { d, t -> rep(SearchProgress(1, d, t)) },
                     onResult = { r ->
                         Repository.setPing(r.server.id, r.ms, r.kind)
@@ -814,6 +861,7 @@ object Controller {
     }
 
     private suspend fun afterNetworkChange(changed: Boolean) {
+        if (!Repository.settings.value.reconnectOnNetworkChange) return
         if (_state.value !is ConnState.Connected || searching) return
         delay(3_000)   // let the new network settle (address, DNS)
         if (_state.value !is ConnState.Connected || searching) return
@@ -898,6 +946,11 @@ object Controller {
 
     // ---------------- live speed + health ----------------
 
+    /** The last minute's speed (down, up in bytes per second), oldest first, for the home page's chart. */
+    private val _history = MutableStateFlow<List<Pair<Long, Long>>>(emptyList())
+    val history: StateFlow<List<Pair<Long, Long>>> = _history.asStateFlow()
+    private const val HISTORY = 60
+
     /** Total bytes up / down of every outbound, from Xray's metrics endpoint. */
     private fun counters(): Pair<Long, Long>? = runCatching {
         val c = URI("http://127.0.0.1:$metricsPort/debug/vars").toURL().openConnection(Proxy.NO_PROXY) as HttpURLConnection
@@ -918,32 +971,39 @@ object Controller {
         monitorJob = scope.launch {
             var (lastRx, lastTx) = counters() ?: (0L to 0L)
             var healthJob: Job? = null
+            var powerAt = 0L
+            var saving = false
             val day = SimpleDateFormat("yyyy-MM-dd", Locale.US)
             var last = System.currentTimeMillis()
-            var lastHealth = last
+            var lastHealth = last - HEALTH_EVERY_MS + 2_000   // the first check soon: a server that answers nothing must not look fine
             var lastBackup = last - BACKUP_EVERY_MS + 30_000   // the first round 30 s after connecting
             var backupJob: Job? = null
+            _history.value = emptyList()
             window.clear(); backups.clear(); failover.reset(); _health.value = null
             var lastPersist = last
             while (isActive) {
                 // Hidden in the tray: nobody watches the speed
                 delay(if (Prefs.windowVisible) 1000 else 10_000)
                 val now = System.currentTimeMillis()
+                // The battery saver, on a laptop's battery: the checks through the connection come less often
+                val slow = if (now - powerAt > 30_000) { powerAt = now; (Repository.settings.value.batterySaver && Win.onBattery()).also { saving = it } } else saving
+                val every = if (slow) 4 else 1
                 val secs = ((now - last) / 1000.0).coerceAtLeast(1.0)
                 last = now
                 val (rx, tx) = counters() ?: (lastRx to lastTx)
                 val dRx = (rx - lastRx).coerceAtLeast(0); val dTx = (tx - lastTx).coerceAtLeast(0)
                 lastRx = rx; lastTx = tx
                 _traffic.update { it.copy(downBps = (dRx / secs).toLong(), upBps = (dTx / secs).toLong(), sessionRx = it.sessionRx + dRx, sessionTx = it.sessionTx + dTx) }
+                _history.update { (it + ((dRx / secs).toLong() to (dTx / secs).toLong())).takeLast(HISTORY) }
                 Repository.addUsage(day.format(Date()), dRx, dTx)
                 if (now - lastPersist >= 60_000) { lastPersist = now; Repository.persistUsage() }
                 if (checkCap(day.format(Date()))) return@launch
 
-                if (now - lastHealth >= HEALTH_EVERY_MS && healthJob?.isActive != true) {
+                if (now - lastHealth >= HEALTH_EVERY_MS * every && healthJob?.isActive != true) {
                     lastHealth = now
                     healthJob = launch(Dispatchers.IO) { healthCheck() }
                 }
-                if (now - lastBackup >= BACKUP_EVERY_MS && backupJob?.isActive != true && !searching) {
+                if (now - lastBackup >= BACKUP_EVERY_MS * every && backupJob?.isActive != true && !searching) {
                     lastBackup = now
                     backupJob = launch(Dispatchers.IO) { probeBackups() }
                 }
@@ -970,17 +1030,26 @@ object Controller {
 
     private val _exit = MutableStateFlow<ExitInfo?>(null)
     val exit: StateFlow<ExitInfo?> = _exit.asStateFlow()
+    /** Being asked right now. */
+    private val _exitBusy = MutableStateFlow(false)
+    val exitBusy: StateFlow<Boolean> = _exitBusy.asStateFlow()
     private var exitJob: Job? = null
 
     /** Which address the internet sees ([ExitProbe]), asked through Netino's own local port, as the user's programs go. */
-    fun measureExit() {
+    fun measureExit(force: Boolean = false) {
         exitJob?.cancel()
         _exit.value = null
+        _exitBusy.value = false
+        if (!force && !Repository.settings.value.exitCheck) return
+        _exitBusy.value = true
         exitJob = scope.launch(Dispatchers.IO) {
-            delay(1_500)
+            if (!force) delay(1_500)
             val info = ExitProbe.measure(okhttp3.OkHttpClient.Builder()
                 .proxy(Proxy(Proxy.Type.SOCKS, java.net.InetSocketAddress("127.0.0.1", LOCAL_SOCKS))).build())
+            // Asked again meanwhile: the newer question answers
+            if (coroutineContext[Job]?.isActive == false) return@launch
             if (_state.value is ConnState.Connected) _exit.value = info
+            _exitBusy.value = false
             info?.let { log(L.t("آی‌پی خروجی: ${it.ip}", "Exit address: ${it.ip}") + listOfNotNull(it.country, it.isp).joinToString("") { p -> " • $p" }) }
         }
     }
@@ -1034,6 +1103,9 @@ object Controller {
     /** The live connection's quality from its recent probes, for the screen; null while not connected. */
     private val _health = MutableStateFlow<HealthWindow.Stats?>(null)
     val health: StateFlow<HealthWindow.Stats?> = _health.asStateFlow()
+
+    /** Connected, but the last checks got nothing back: the screen must not call this protected and fine. */
+    val silent = combine(state, health) { s, h -> s is ConnState.Connected && (h?.lastFailed ?: 0) >= 2 }.stateIn(scope, SharingStarted.Eagerly, false)
 
     fun setFailoverMode(mode: String) { Prefs.failoverMode = mode; failover = Failover.preset(mode) }
 

@@ -73,7 +73,7 @@ object LinuxProxy {
             kNotify()
             done = done || kread == null || kget("ProxyType") == "1"
         }
-        check(done) { "the desktop's proxy setting didn't change" }
+        check(done) { L.t("تنظیم پراکسی این میزکار عوض نشد", "The desktop's proxy setting didn't change") }
     }
 
     /** Puts back what was there before. */

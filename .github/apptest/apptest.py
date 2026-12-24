@@ -436,18 +436,18 @@ def search_for(text, title):
 def settings_search():
     open_app()
     tap(text=t("tab_settings"))
-    # What people type, in both languages whatever the app's own is -> the setting, and the page it opens
-    for i, (text, key, page) in enumerate([
-        ("dns", "secure_dns", "privacy_security"), ("دی ان اس", "secure_dns", "privacy_security"),
-        ("وای فای", "auto_off_wifi", "settings_auto"), ("كيل سوييچ", "kill_switch", "privacy_security"),
-        ("mtu", "wg_mtu", "smart_connection"), ("offline", "offline_share", "national_title"),
+    # What people type, in both languages whatever the app's own is -> the setting
+    for i, (text, key) in enumerate([
+        ("dns", "secure_dns"), ("دی ان اس", "secure_dns"),
+        ("وای فای", "auto_off_wifi"), ("كيل سوييچ", "kill_switch"),
+        ("mtu", "wg_mtu"), ("offline", "offline_share"),
     ]):
         search_for(text, t(key))
         if i in (0, 2):
             shot(f"{lang}-search-{key}")
         tap(text=t(key))
-        assert d(description=t("back")).wait(timeout=5), f"{key}: no page opened"
-        assert d(text=t(page)).wait(timeout=5), f"{key}: not on the page {page}"
+        # The page's title and Back button may already be scrolled away: the search box going is what shows it opened
+        assert d(className="android.widget.EditText").wait_gone(timeout=5), f"{key}: no page opened"
         # Wherever the row is on a long page, it is scrolled to
         assert d(text=t(key)).wait(timeout=5), f"{key} isn't in view on its page"
         if i in (0, 5):
