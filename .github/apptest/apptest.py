@@ -253,6 +253,25 @@ def _():
     traffic("two")
 
 
+@step("switch again and again while pages are loading")
+def _():
+    # Each switch restarts the tunnel engine in the same process, with connections still being opened: hev before
+    # 2.19 kept them in its lists and aborted the app a little later
+    pid = sh(f"pidof {PKG}")
+    load = subprocess.Popen(["adb", "shell", "while true; do for i in 1 2 3 4 5 6 7 8; do (echo | nc -w 1 1.1.1.1 80 >/dev/null 2>&1 &); done; sleep 0.2; done"],
+                            stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+    try:
+        for i in range(10):
+            pick("CI one" if i % 2 == 0 else "CI two")
+            connected()
+    finally:
+        load.terminate()
+        sh("pkill -f 'nc -w 1 1.1.1.1'")
+    time.sleep(5)
+    assert sh(f"pidof {PKG}") == pid, "the app was restarted"
+    traffic("two")
+
+
 @step("disconnect")
 def _():
     tap(desc=t("cd_disconnect"))
