@@ -97,6 +97,9 @@
                 android:value="vpn" />
         </service>
 
+        <!-- Restarted by Android after it kills the app while connected; brings the VPN back -->
+        <service android:name=".service.ComebackService" android:exported="false" />
+
         <receiver android:name=".service.DisconnectReceiver" android:exported="false" />
 
         <!-- Home-screen widget -->
