@@ -90,26 +90,26 @@ object OfflineShare {
             for (c in listOfNotNull(http, LocalRoutes.tunnel()?.let { LocalRoutes.via(http, it) })) {
                 try { return@runCatching fetchApk(c, onProgress) } catch (e: Exception) { last = e }
             }
-            throw last ?: IllegalStateException("no route")
+            throw last ?: IllegalStateException(L.t("راهی به اینترنت نیست", "No way to the internet"))
         }
     }
 
     internal fun apkName(files: Set<String>) = files.firstOrNull { it.endsWith("-universal.apk") }
 
     private fun fetchApk(c: OkHttpClient, onProgress: (Float) -> Unit): File {
-        fun text(url: String) = c.newCall(Request.Builder().url(url).build()).execute().use { r -> check(r.isSuccessful) { "HTTP ${r.code}" }; r.body!!.string() }
+        fun text(url: String) = c.newCall(Request.Builder().url(url).build()).execute().use { r -> if (!r.isSuccessful) throw Problems.Http(r.code); r.body!!.string() }
         val r = Releases.newest(text(Releases.URL), "0", false) { tag, files ->
             tag.takeIf { Regex("v\\d.*").matches(it) && apkName(files) != null && SUMS in files }?.removePrefix("v")
-        } ?: error("no Android release")
+        } ?: error(L.t("نسخهٔ اندروید پیدا نشد", "No Android release was found"))
         val name = apkName(r.assets.keys)!!
         val out = File(dir, name)
         if (out.exists()) return out
         val expected = text(r.assets.getValue(SUMS)).lineSequence().map { it.trim().split(Regex("\\s+")) }
-            .firstOrNull { it.size >= 2 && it.last().removePrefix("*") == name }?.first() ?: error("$name is not in the checksums")
+            .firstOrNull { it.size >= 2 && it.last().removePrefix("*") == name }?.first() ?: error(L.t("این نسخه فهرست بررسی سلامت ندارد", "This release has no checksum for the file"))
         val part = File(dir, "$name.part")
         val md = MessageDigest.getInstance("SHA-256")
         c.newCall(Request.Builder().url(r.assets.getValue(name)).build()).execute().use { resp ->
-            check(resp.isSuccessful) { "HTTP ${resp.code}" }
+            if (!resp.isSuccessful) throw Problems.Http(resp.code)
             val total = resp.body!!.contentLength()
             resp.body!!.byteStream().use { input ->
                 part.outputStream().use { o ->
@@ -124,7 +124,7 @@ object OfflineShare {
                 }
             }
         }
-        if (md.digest().joinToString("") { "%02x".format(it) } != expected.lowercase()) { part.delete(); error("checksum mismatch") }
+        if (md.digest().joinToString("") { "%02x".format(it) } != expected.lowercase()) { part.delete(); error(L.t("فایل دریافت‌شده سالم نیست؛ دوباره امتحان کنید", "The downloaded file is damaged; try again")) }
         dir.listFiles { f -> f.name.endsWith(".apk") }?.forEach { it.delete() }
         part.renameTo(out)
         return out

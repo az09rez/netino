@@ -42,6 +42,8 @@ import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.liveRegion
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalWindowInfo
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
@@ -69,6 +71,8 @@ import kotlinx.coroutines.withContext
 /** Imports links / JSON / WireGuard text and tells the user how many servers were added. */
 private fun importConfigText(text: String, onMessage: (String) -> Unit): Int {
     val n = Repository.addServers(LinkParser.parseMany(text))
+    // Shown at once, also when "My servers" was closed
+    if (n > 0 && "manual" in Repository.settings.value.collapsed) Repository.toggleCollapsed("manual")
     onMessage(if (n > 0) L.t("%1\$s سرور اضافه شد", "%1\$s servers added").format(localDigits("$n")) else L.t("کانفیگ معتبری پیدا نشد", "No valid config found"))
     return n
 }
@@ -81,6 +85,7 @@ private fun importConfigText(text: String, onMessage: (String) -> Unit): Int {
 fun smartImport(text: String, onMessage: (String) -> Unit): Boolean {
     val lines = text.trim().lines().map { it.trim() }.filter { it.isNotEmpty() }
     if (clipKind(text)?.first != ClipKind.SUBSCRIPTION) return importConfigText(text, onMessage) > 0
+    onMessage(L.t("در حال دریافت اشتراک…", "Getting the subscription…"))
     importScope.launch {
         var servers = 0
         var ok = 0
@@ -195,7 +200,9 @@ fun AddServerSheet(onDismiss: () -> Unit, onMessage: (String) -> Unit) {
                 AddAction(NIcons.Link, L.t("افزودن لینک اشتراک", "Add subscription link")) { dialog = 2 },
             )
             Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                tiles.chunked(3).forEach { row ->
+                // Large text in a narrow window: two in a row, so that no label is cut
+                val narrow = LocalWindowInfo.current.containerSize.width / (LocalDensity.current.density * LocalDensity.current.fontScale) < 380
+                tiles.chunked(if (narrow) 2 else 3).forEach { row ->
                     Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                         row.forEach { a -> Tile(a.icon, a.label, Modifier.weight(1f), a.onClick) }
                     }
@@ -262,7 +269,7 @@ private fun SubscriptionDialog(initialUrl: String, onMessage: (String) -> Unit, 
         title = { Text(L.t("افزودن لینک اشتراک", "Add subscription link")) },
         text = {
             Column {
-                OutlinedTextField(url, { url = it }, label = { Text(L.t("آدرس اشتراک (https://…)", "Subscription URL (https://…)")) }, singleLine = true,
+                OutlinedTextField(url, { url = it }, label = { Text(L.t("آدرس اشتراک (\u2066https://…\u2069)", "Subscription URL (https://…)")) }, singleLine = true,
                     keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Uri), modifier = Modifier.fillMaxWidth())
                 Spacer(Modifier.height(8.dp))
                 OutlinedTextField(name, { name = it }, label = { Text(L.t("نام (اختیاری)", "Name (optional)")) }, singleLine = true,

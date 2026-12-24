@@ -14,6 +14,7 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.FlowRow
@@ -27,6 +28,7 @@ import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.lazy.rememberLazyListState
@@ -70,6 +72,11 @@ import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.graphics.RectangleShape
 import androidx.compose.ui.graphics.Shape
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.input.key.Key
+import androidx.compose.ui.input.key.KeyEventType
+import androidx.compose.ui.input.key.key
+import androidx.compose.ui.input.key.onPreviewKeyEvent
+import androidx.compose.ui.input.key.type
 import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.liveRegion
@@ -86,6 +93,8 @@ import com.netino.desktop.ConnState
 import com.netino.desktop.Controller
 import com.netino.desktop.L
 import com.netino.desktop.Platform
+import com.netino.desktop.Problems
+import com.netino.desktop.ui.NIcons
 import com.netino.vpn.core.Warp
 import com.netino.vpn.data.PingKind
 import com.netino.vpn.data.Repository
@@ -184,8 +193,9 @@ fun ServersScreen(onMessage: (String) -> Unit) {
         subs.filter { it.builtIn }.map { sub -> Section(sub.id, subTitle(sub), servers.filter { it.subscriptionId == sub.id }, sub = sub) } +
         groups.map { Section("g:${it.id}", it.name, Repository.groupServers(it, servers), group = it) }
 
-    Box(Modifier.fillMaxSize()) {
-        Column(Modifier.fillMaxSize()) {
+    BoxWithConstraints(Modifier.fillMaxSize(), contentAlignment = Alignment.TopCenter) {
+        val columns = if (twoPanes(maxWidth)) 2 else 1
+        Column(Modifier.widthIn(max = if (columns == 2) PAGE_WIDE else PAGE_MAX).fillMaxSize()) {
             // ---- top bar: the title, or a search box that grows from the icons to where the title was ----
             Row(Modifier.fillMaxWidth().heightIn(min = 64.dp).padding(start = 4.dp, end = 8.dp, top = 12.dp, bottom = 4.dp),
                 verticalAlignment = Alignment.CenterVertically) {
@@ -199,21 +209,20 @@ fun ServersScreen(onMessage: (String) -> Unit) {
                         OutlinedTextField(
                             query, { query = it }, singleLine = true, placeholder = { Text(L.t("جستجو", "Search")) },
                             leadingIcon = { Icon(NIcons.Search, null) }, shape = CircleShape,
-                            modifier = Modifier.fillMaxWidth().padding(start = 8.dp).focusRequester(focus),
+                            modifier = Modifier.fillMaxWidth().padding(start = 8.dp).focusRequester(focus).onPreviewKeyEvent { e ->
+                                (e.key == Key.Escape && e.type == KeyEventType.KeyDown).also { if (it) { searching = false; query = "" } }
+                            },
                         )
                     } else {
                         Text(L.t("سرورها", "Servers"), style = MaterialTheme.typography.headlineSmall.copy(fontSize = 24.sp),
                             fontWeight = FontWeight.SemiBold, modifier = Modifier.padding(horizontal = 12.dp))
                     }
                 }
-                IconButton(onClick = { searching = !searching; if (!searching) query = "" }) {
-                    Icon(if (searching) NIcons.Close else NIcons.Search, L.t("جستجو", "Search"), tint = cs.onSurfaceVariant)
-                }
+                TipButton(if (searching) NIcons.Close else NIcons.Search, if (searching) L.t("بستن جستجو", "Close search") else L.t("جستجو", "Search"),
+                    { searching = !searching; if (!searching) query = "" })
                 Box {
                     val sortName = sortLabel(sort)
-                    IconButton(onClick = { sortMenu = true }) {
-                        Icon(NIcons.Sort, L.t("مرتب‌سازی: %1\$s", "Sort: %1\$s").format(sortName), tint = cs.onSurfaceVariant)
-                    }
+                    TipButton(NIcons.Sort, L.t("مرتب‌سازی: %1\$s", "Sort: %1\$s").format(sortName), { sortMenu = true })
                     DropdownMenu(sortMenu, onDismissRequest = { sortMenu = false }, shape = MaterialTheme.shapes.medium) {
                         ServerSort.entries.forEach { s ->
                             DropdownMenuItem({ Text(sortLabel(s)) }, { sortMenu = false; Repository.updateSettings { it.copy(serverSort = s) } },
@@ -229,23 +238,24 @@ fun ServersScreen(onMessage: (String) -> Unit) {
                 }
                 Box {
                     val testing = progress != null
-                    IconButton(
+                    TipButton(
+                        NIcons.NetworkCheck, if (testing) L.t("توقف", "Stop") else L.t("تست همه", "Test all"),
                         onClick = { if (testing) Controller.cancelSearch() else testMenu = true },
                         enabled = testing || search == null,
                         modifier = Modifier.semantics { stateDescription = if (testing) L.t("در حال تست", "Testing") else "" },
                         colors = if (testing) IconButtonDefaults.iconButtonColors(containerColor = cs.primaryContainer, contentColor = cs.onPrimaryContainer)
                         else IconButtonDefaults.iconButtonColors(contentColor = cs.onSurfaceVariant),
-                    ) { Icon(NIcons.NetworkCheck, (if (testing) L.t("توقف", "Stop") else L.t("تست همه", "Test all"))) }
+                    )
                     DropdownMenu(testMenu, onDismissRequest = { testMenu = false }, shape = MaterialTheme.shapes.medium) {
                         MenuItem(L.t("تأخیر واقعی", "Real delay"), NIcons.Speed) { testMenu = false; test(true) }
                         MenuItem(L.t("پینگ سریع", "Quick ping"), NIcons.NetworkPing) { testMenu = false; test(false) }
                         MenuItem(L.t("سرور یاب", "Server finder"), NIcons.Search) { testMenu = false; Ui.finderOpen.value = true }
                     }
                 }
-                Surface(onClick = { Ui.addOpen.value = true }, shape = RoundedCornerShape(16.dp), color = cs.primaryContainer, contentColor = cs.onPrimaryContainer,
+                Tip(L.t("افزودن سرور", "Add server")) { Surface(onClick = { Ui.addOpen.value = true }, shape = RoundedCornerShape(16.dp), color = cs.primaryContainer, contentColor = cs.onPrimaryContainer,
                     modifier = Modifier.padding(start = 4.dp).size(48.dp)) {
                     Box(contentAlignment = Alignment.Center) { Icon(NIcons.Add, L.t("افزودن سرور", "Add server")) }
-                }
+                } }
             }
             progress?.let { (d, t) ->
                 LinearProgressIndicator(
@@ -257,13 +267,19 @@ fun ServersScreen(onMessage: (String) -> Unit) {
             }
 
             val list = rememberLazyListState()
+            // What was just added is at the top: shown, wherever the list was
+            val own = servers.count { it.subscriptionId == null } + subs.size * 100_000
+            var before by remember { mutableIntStateOf(own) }
+            LaunchedEffect(own) { if (own > before) list.animateScrollToItem(0); before = own }
             Box(Modifier.weight(1f)) {
                 LazyColumn(
                     Modifier.fillMaxSize(), state = list,
                     contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 8.dp, bottom = if (pending != null) 88.dp else 16.dp),
                 ) {
+                    // Always the first item: a list keeps its first visible one in place, so new servers would open above it
+                    item(key = "top") { Spacer(Modifier.height(1.dp)) }
                     if (servers.isEmpty()) item {
-                        Text(L.t("هنوز سروری ندارید. «افزودن» را بزنید و لینک کانفیگ یا اشتراک را بچسبانید.", "No servers yet. Tap \"Add\" and paste a config or subscription link."), Modifier.padding(24.dp), style = MaterialTheme.typography.bodyLarge,
+                        Text(L.t("هنوز سروری ندارید. «افزودن» را بزنید و لینک کانفیگ یا اشتراک را بچسبانید.", "No servers yet. Click \"Add\" and paste a config or subscription link."), Modifier.padding(24.dp), style = MaterialTheme.typography.bodyLarge,
                             color = cs.onSurfaceVariant)
                     }
                     var first = true
@@ -304,12 +320,13 @@ fun ServersScreen(onMessage: (String) -> Unit) {
                                 onShare = if (sec.sub?.builtIn == true || (sec.servers.isEmpty() && sec.sub == null)) null else { { sharing = sec } },
                             )
                         }
-                        if (withRows) itemsIndexed(shown, key = { _, s -> "${sec.key}/${s.id}" }) { i, s ->
-                            val last = i == shown.lastIndex
-                            val rowShape = if (last) BottomShape else RectangleShape
-                            Column(Modifier.animateItem()) {
-                                    if (i == 0) HorizontalDivider(color = cs.outlineVariant)
-                                    ServerItem(
+                        // A wide window: two servers to a row, inside the same card
+                        if (withRows) itemsIndexed(shown.chunked(columns), key = { _, row -> "${sec.key}/${row[0].id}" }) { i, row ->
+                            val last = i == (shown.size - 1) / columns
+                            Column(Modifier.animateItem().clip(if (last) BottomShape else RectangleShape).background(cs.surfaceContainer)) {
+                                if (i == 0) HorizontalDivider(color = cs.outlineVariant)
+                                Row {
+                                    for (s in row) ServerItem(
                                         s, selected = s.id == settings.selectedServerId, connected = s.id == connectedId,
                                         onClick = { onPick(s) },
                                         onConnect = { onConnect(s) },
@@ -321,8 +338,10 @@ fun ServersScreen(onMessage: (String) -> Unit) {
                                         onGroups = { groupsFor = s },
                                         onRemoveFromGroup = sec.group?.let { g -> { Repository.setInGroup(g.id, s.id, false) } },
                                         testing = progress != null && s.lastPingMs == -1L,
-                                        shape = rowShape, container = cs.surfaceContainer,
+                                        shape = RectangleShape, container = cs.surfaceContainer, modifier = Modifier.weight(1f),
                                     )
+                                    repeat(columns - row.size) { Spacer(Modifier.weight(1f)) }
+                                }
                             }
                         }
                     }
@@ -337,7 +356,7 @@ fun ServersScreen(onMessage: (String) -> Unit) {
             var last by remember { mutableStateOf("") }
             pending?.let { last = it.name }
             Surface(shape = RoundedCornerShape(14.dp), color = cs.inverseSurface, contentColor = cs.inverseOnSurface, shadowElevation = 4.dp,
-                modifier = Modifier.fillMaxWidth().padding(start = 16.dp, end = 16.dp, bottom = 10.dp)) {
+                modifier = Modifier.widthIn(max = PAGE_MAX).fillMaxWidth().padding(start = 16.dp, end = 16.dp, bottom = 10.dp)) {
                 Row(Modifier.heightIn(min = 52.dp).padding(start = 16.dp, end = 8.dp), verticalAlignment = Alignment.CenterVertically) {
                     Text(L.t("سرور «%1\$s» حذف شد", "Server “%1\$s” deleted").format(last), style = MaterialTheme.typography.bodyLarge.copy(fontSize = 15.sp),
                         modifier = Modifier.weight(1f).semantics { liveRegion = LiveRegionMode.Polite }, maxLines = 2, overflow = TextOverflow.Ellipsis)
@@ -622,7 +641,7 @@ private fun saveConf(s: Server, onMessage: (String) -> Unit) {
 /** Writes the files, then shows them in their folder; [freeName] keeps it from ever going over one that is already there. */
 private fun save(onMessage: (String) -> Unit, write: () -> List<java.io.File>) = runCatching(write)
     .onSuccess { f -> f.firstOrNull()?.let { Platform.reveal(it) }; onMessage(L.t("ذخیره شد: ", "Saved: ") + f.joinToString { it.name }) }
-    .onFailure { onMessage(L.t("ذخیره نشد: ${it.message}", "Couldn't save: ${it.message}")) }
+    .onFailure { onMessage(L.t("ذخیره نشد: ${Problems.text(it)}", "Couldn't save: ${Problems.text(it)}")) }
 
 /** "name.conf", or "name-2.conf" when that exists. */
 internal fun freeName(dir: java.io.File, name: String): java.io.File =

@@ -5,8 +5,8 @@ import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
@@ -17,11 +17,11 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
-import androidx.compose.foundation.lazy.LazyColumn
-import androidx.compose.foundation.lazy.rememberLazyListState
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.rememberScrollbarAdapter
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
@@ -55,6 +55,7 @@ import androidx.compose.ui.unit.sp
 import com.netino.desktop.Controller
 import com.netino.desktop.L
 import com.netino.desktop.Prefs
+import com.netino.desktop.ui.NIcons
 import com.netino.vpn.data.DailyUsage
 import com.netino.vpn.data.Repository
 import java.text.SimpleDateFormat
@@ -87,82 +88,88 @@ fun StatsScreen(onMessage: (String) -> Unit) {
     val timeFmt = remember { SimpleDateFormat("HH:mm:ss", Locale.US) }
     var logOpen by remember { mutableStateOf(false) }
 
-    val list = rememberLazyListState()
-    Box(Modifier.fillMaxSize()) {
-        LazyColumn(
-            Modifier.fillMaxSize(), state = list,
-            contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 20.dp, bottom = 24.dp),
-            verticalArrangement = Arrangement.spacedBy(12.dp),
-        ) {
-            item {
-                Text(L.t("مصرف", "Usage"), style = MaterialTheme.typography.headlineSmall.copy(fontSize = 24.sp),
-                    fontWeight = FontWeight.SemiBold, modifier = Modifier.padding(bottom = 8.dp))
+    val title = @Composable {
+        Text(L.t("مصرف", "Usage"), style = MaterialTheme.typography.headlineSmall.copy(fontSize = 24.sp),
+            fontWeight = FontWeight.SemiBold, modifier = Modifier.padding(bottom = 8.dp))
+    }
+    val totals = @Composable {
+        val periods = listOf(
+            L.t("امروز", "Today") to days30.takeLast(1),
+            L.t("۷ روز اخیر", "Last 7 days") to days30.takeLast(7),
+            L.t("این ماه", "This month") to usage.filter { it.day.startsWith(month) },
+            L.t("۳۰ روز اخیر", "Last 30 days") to days30,
+        )
+        Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+            periods.chunked(2).forEach { row ->
+                Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                    row.forEach { (label, list) -> UsageTile(label, list.sumOf { it.rx }, list.sumOf { it.tx }, Modifier.weight(1f)) }
+                }
             }
-            item {
-                val periods = listOf(
-                    L.t("امروز", "Today") to days30.takeLast(1),
-                    L.t("۷ روز اخیر", "Last 7 days") to days30.takeLast(7),
-                    L.t("این ماه", "This month") to usage.filter { it.day.startsWith(month) },
-                    L.t("۳۰ روز اخیر", "Last 30 days") to days30,
-                )
-                Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                    periods.chunked(2).forEach { row ->
-                        Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                            row.forEach { (label, list) -> UsageTile(label, list.sumOf { it.rx }, list.sumOf { it.tx }, Modifier.weight(1f)) }
+        }
+        CapCard(usage)
+    }
+    val history = @Composable {
+        MonthChart(days30)
+        DailyList(days30.takeLast(7).reversed())
+    }
+    val report = @Composable {
+        // For comparing networks: what worked where (firewall method, WARP route, endpoints, MTU)
+        OutlinedButton(onClick = { Ui.openSettings("log") }, modifier = Modifier.fillMaxWidth().heightIn(min = ActionHeight),
+            shape = MaterialTheme.shapes.medium) {
+            Icon(NIcons.NetworkCheck, null, Modifier.size(18.dp))
+            Spacer(Modifier.width(8.dp))
+            Text(L.t("گزارش شبکه", "Network report"))
+        }
+        Surface(shape = RoundedCornerShape(24.dp), color = cs.surfaceContainer, modifier = Modifier.animateContentSize(LocalMotion.current.spec(Motion.Medium))) {
+            Column {
+                Row(Modifier.fillMaxWidth().heightIn(min = 56.dp).padding(start = 16.dp, end = 4.dp), verticalAlignment = Alignment.CenterVertically) {
+                    Surface(onClick = { logOpen = !logOpen }, color = Color.Transparent, modifier = Modifier.weight(1f)) {
+                        Row(Modifier.heightIn(min = 48.dp), verticalAlignment = Alignment.CenterVertically) {
+                            Text(L.t("گزارش لحظه‌ای", "Live report"), style = MaterialTheme.typography.titleMedium.copy(fontSize = 18.sp),
+                                fontWeight = FontWeight.SemiBold, modifier = Modifier.weight(1f))
+                            Icon(NIcons.ExpandMore, null, Modifier.rotate(if (logOpen) 180f else 0f), tint = cs.onSurfaceVariant)
                         }
                     }
+                    // Plain-text report (device, version, events) for sending to support; no config links are included
+                    TextButton(onClick = {
+                        Qr.copy(reportText(log))
+                        onMessage(L.t("کپی شد", "Copied"))
+                    }) {
+                        Icon(NIcons.ContentCopy, null, Modifier.size(18.dp))
+                        Spacer(Modifier.width(6.dp))
+                        Text(L.t("کپی گزارش", "Copy report"))
+                    }
                 }
-            }
-            item { CapCard(usage) }
-            item { MonthChart(days30) }
-            item { DailyList(days30.takeLast(7).reversed()) }
-            item {
-                // For comparing networks: what worked where (firewall method, WARP route, endpoints, MTU)
-                OutlinedButton(onClick = { Ui.openSettings("log") }, modifier = Modifier.fillMaxWidth().heightIn(min = ActionHeight),
-                    shape = MaterialTheme.shapes.medium) {
-                    Icon(NIcons.NetworkCheck, null, Modifier.size(18.dp))
-                    Spacer(Modifier.width(8.dp))
-                    Text(L.t("گزارش شبکه", "Network report"))
-                }
-            }
-            item {
-                Surface(shape = RoundedCornerShape(24.dp), color = cs.surfaceContainer, modifier = Modifier.animateContentSize(LocalMotion.current.spec(Motion.Medium))) {
-                    Column {
-                        Row(Modifier.fillMaxWidth().heightIn(min = 56.dp).padding(start = 16.dp, end = 4.dp), verticalAlignment = Alignment.CenterVertically) {
-                            Surface(onClick = { logOpen = !logOpen }, color = Color.Transparent, modifier = Modifier.weight(1f)) {
-                                Row(Modifier.heightIn(min = 48.dp), verticalAlignment = Alignment.CenterVertically) {
-                                    Text(L.t("گزارش لحظه‌ای", "Live report"), style = MaterialTheme.typography.titleMedium.copy(fontSize = 18.sp),
-                                        fontWeight = FontWeight.SemiBold, modifier = Modifier.weight(1f))
-                                    Icon(NIcons.ExpandMore, null, Modifier.rotate(if (logOpen) 180f else 0f), tint = cs.onSurfaceVariant)
-                                }
-                            }
-                            // Plain-text report (device, version, events) for sending to support; no config links are included
-                            TextButton(onClick = {
-                                Qr.copy(reportText(log))
-                                onMessage(L.t("کپی شد", "Copied"))
-                            }) {
-                                Icon(NIcons.ContentCopy, null, Modifier.size(18.dp))
-                                Spacer(Modifier.width(6.dp))
-                                Text(L.t("کپی گزارش", "Copy report"))
-                            }
-                        }
-                        if (logOpen) Column(Modifier.padding(start = 16.dp, end = 16.dp, bottom = 14.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                            if (log.isEmpty()) Text(L.t("رویدادی ثبت نشده", "No events yet"), color = cs.onSurfaceVariant)
-                            log.takeLast(200).asReversed().forEach { e ->
-                                Row(verticalAlignment = Alignment.CenterVertically) {
-                                    Box(Modifier.size(6.dp).clip(CircleShape).background(cs.primary))
-                                    Spacer(Modifier.width(10.dp))
-                                    Text(localDigits(timeFmt.format(Date(e.time))), style = MaterialTheme.typography.labelMedium, color = cs.onSurfaceVariant)
-                                    Spacer(Modifier.width(10.dp))
-                                    Text(e.text, style = MaterialTheme.typography.bodyMedium)
-                                }
-                            }
+                if (logOpen) Column(Modifier.padding(start = 16.dp, end = 16.dp, bottom = 14.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                    if (log.isEmpty()) Text(L.t("رویدادی ثبت نشده", "No events yet"), color = cs.onSurfaceVariant)
+                    log.takeLast(200).asReversed().forEach { e ->
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            Box(Modifier.size(6.dp).clip(CircleShape).background(cs.primary))
+                            Spacer(Modifier.width(10.dp))
+                            Text(localDigits(timeFmt.format(Date(e.time))), style = MaterialTheme.typography.labelMedium, color = cs.onSurfaceVariant)
+                            Spacer(Modifier.width(10.dp))
+                            Text(e.text, style = MaterialTheme.typography.bodyMedium)
                         }
                     }
                 }
             }
         }
-        PageBar(rememberScrollbarAdapter(list))
+    }
+
+    val scroll = rememberScrollState()
+    val gap = Arrangement.spacedBy(12.dp)
+    BoxWithConstraints(Modifier.fillMaxSize(), contentAlignment = Alignment.TopCenter) {
+        val wide = twoPanes(maxWidth)
+        Box(Modifier.widthIn(max = if (wide) PAGE_WIDE else PAGE_MAX).fillMaxSize()) {
+            Column(Modifier.fillMaxSize().verticalScroll(scroll).padding(start = 16.dp, end = 16.dp, top = 20.dp, bottom = 24.dp), verticalArrangement = gap) {
+                title()
+                if (wide) Row(horizontalArrangement = Arrangement.spacedBy(16.dp)) {
+                    Column(Modifier.weight(1f), verticalArrangement = gap) { totals(); report() }
+                    Column(Modifier.weight(1f), verticalArrangement = gap) { history() }
+                } else { totals(); history(); report() }
+            }
+            PageBar(rememberScrollbarAdapter(scroll))
+        }
     }
 }
 

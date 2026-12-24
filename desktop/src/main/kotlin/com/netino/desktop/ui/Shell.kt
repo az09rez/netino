@@ -1,11 +1,13 @@
 package com.netino.desktop.ui
 
+import androidx.compose.runtime.saveable.rememberSaveableStateHolder
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
@@ -53,6 +55,7 @@ import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
 import com.netino.desktop.Controller
 import com.netino.desktop.L
+import com.netino.desktop.ui.NIcons
 import com.netino.vpn.core.Warp
 import com.netino.vpn.data.Repository
 import com.netino.vpn.data.Server
@@ -61,10 +64,7 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.map
 
-/**
- * The window's layout, the same as the phone's: the page, and the four sections in a bar along the bottom at every
- * window size. A wide window keeps the page in one centered column instead of stretching it.
- */
+/** What is open in the window. How it is laid out follows the window's size: see Adaptive.kt. */
 object Ui {
     /** 0 home, 1 servers, 2 settings, 4 usage. */
     val tab = MutableStateFlow(0)
@@ -130,7 +130,7 @@ object Ui {
     }
 }
 
-/** Pages are one column, never wider than this (a phone's layout stretched across a monitor is hard to read). */
+/** A page of one column is never wider than this (a phone's layout stretched across a monitor is hard to read). */
 val PAGE_MAX = 640.dp
 
 @Composable
@@ -144,12 +144,24 @@ fun AppShell(onMessage: (String) -> Unit, page: @Composable (Int) -> Unit) {
     val settings by Repository.settings.collectAsState()
     val cs = MaterialTheme.colorScheme
     Surface(Modifier.fillMaxSize(), color = cs.background, contentColor = cs.onBackground) {
-        when {
-            !settings.introDone -> PageColumn { IntroScreen(onMessage) }
-            guide -> PageColumn { GuideScreen(onBack = { Ui.guideOpen.value = false }) }
-            else -> Column(Modifier.fillMaxSize()) {
-                Box(Modifier.weight(1f)) { PageColumn { page(tab) } }
-                NetinoNavBar(Ui.TABS.map { it.second() }, Ui.TABS.indexOfFirst { it.first == tab }) { i -> Ui.open(Ui.TABS[i].first) }
+        if (!settings.introDone) { PageColumn { IntroScreen(onMessage) }; return@Surface }
+        BoxWithConstraints {
+            val nav = navKind(maxWidth)
+            val items = Ui.TABS.map { it.second() }
+            val selected = Ui.TABS.indexOfFirst { it.first == tab }
+            val saved = rememberSaveableStateHolder()
+            CompositionLocalProvider(LocalNavKind provides nav) {
+                // One tree for every size, so that resizing keeps where each page was scrolled to and what was open on it
+                Row(Modifier.fillMaxSize()) {
+                    if (nav != NavKind.BAR) SideNav(nav, items, selected) { i -> Ui.open(Ui.TABS[i].first) }
+                    Column(Modifier.weight(1f)) {
+                        Box(Modifier.weight(1f)) {
+                            if (guide) PageColumn { GuideScreen(onBack = { Ui.guideOpen.value = false }) }
+                            else saved.SaveableStateProvider(tab) { page(tab) }
+                        }
+                        if (nav == NavKind.BAR && !guide) NetinoNavBar(items, selected) { i -> Ui.open(Ui.TABS[i].first) }
+                    }
+                }
             }
         }
     }
@@ -239,7 +251,7 @@ private fun CommandPalette(onMessage: (String) -> Unit, onDismiss: () -> Unit) {
         text = {
             Column(Modifier.widthIn(max = 560.dp).fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 OutlinedTextField(query, { query = it; active = 0 }, singleLine = true, shape = RoundedCornerShape(14.dp),
-                    placeholder = { Text(L.t("جست‌وجوی تنظیمات و کارها…", "Search settings and actions…")) },
+                    placeholder = { Text(L.t("جست‌وجوی تنظیمات و کارها…", "Search settings and actions…"), maxLines = 1, overflow = TextOverflow.Ellipsis) },
                     leadingIcon = { Icon(NIcons.Search, null) },
                     modifier = Modifier.fillMaxWidth().focusRequester(focus).onPreviewKeyEvent { e ->
                         if (e.type != KeyEventType.KeyDown) false else when (e.key) {

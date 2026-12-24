@@ -137,6 +137,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.netino.desktop.L
 import com.netino.desktop.Prefs
+import com.netino.desktop.ui.NIcons
 import com.netino.vpn.data.PingKind
 import com.netino.vpn.data.Protocol
 import com.netino.vpn.data.Server
@@ -149,7 +150,12 @@ import kotlinx.coroutines.launch
 // ---------------------------------------------------------------- numbers
 
 /** Persian digits (and decimal separator) when the UI is Persian; English keeps Latin digits. */
-fun localDigits(s: String): String = if (Prefs.fa) faDigits(s) else s
+fun localDigits(s: String): String = when {
+    !Prefs.fa -> s
+    // An amount with its Latin unit ("692 MB") is one left-to-right piece: beside another one the two would mix up
+    s.any { it in 'A'..'Z' || it in 'a'..'z' } && s.none { it in '\u0600'..'\u06FF' } -> "\u2066" + faDigits(s) + "\u2069"
+    else -> faDigits(s)
+}
 
 fun faDigits(s: String) = buildString(s.length) {
     s.forEach { c -> append(if (c in '0'..'9') '۰' + (c - '0') else if (c == '.') '٫' else c) }
@@ -415,7 +421,7 @@ fun ServerCard(caption: String, name: String, avatar: @Composable () -> Unit, pi
             Column(Modifier.weight(1f)) {
                 Text(caption, style = MaterialTheme.typography.bodySmall,
                     color = if (captionColor == Color.Unspecified) MaterialTheme.colorScheme.onSurfaceVariant else captionColor, maxLines = 1)
-                Text(name, style = MaterialTheme.typography.bodyLarge, fontWeight = FontWeight.SemiBold, maxLines = 2, overflow = TextOverflow.Ellipsis)
+                NameText(name, fontWeight = FontWeight.SemiBold, maxLines = 2)
             }
             pill()
             Icon(NIcons.KeyboardArrowRight, null, tint = MaterialTheme.colorScheme.onSurfaceVariant)
@@ -456,8 +462,7 @@ fun ServerItem(
             verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
             ServerAvatar(s.protocol, 40)
             Column(Modifier.weight(1f)) {
-                Text(s.name, style = MaterialTheme.typography.bodyLarge.copy(fontSize = 16.sp), fontWeight = FontWeight.SemiBold,
-                    maxLines = 1, overflow = TextOverflow.Ellipsis)
+                NameText(s.name, style = MaterialTheme.typography.bodyLarge.copy(fontSize = 16.sp), fontWeight = FontWeight.SemiBold)
                 Row(verticalAlignment = Alignment.CenterVertically) {
                     if (s.isInsecure) {
                         Icon(NIcons.LockOpen, L.t("ناامن", "Not secure"), tint = MaterialTheme.status.warnText, modifier = Modifier.size(14.dp))
@@ -471,7 +476,7 @@ fun ServerItem(
                 }
             }
             PingPill(s, testing)
-            if (selected || connected) Icon(NIcons.CheckCircle, L.t("متصل", "Connected"),
+            if (selected || connected) Icon(NIcons.CheckCircle, if (connected) L.t("متصل", "Connected") else L.t("انتخاب‌شده", "Selected"),
                 tint = if (connected) MaterialTheme.status.good else MaterialTheme.colorScheme.primary)
             if (onDelete != null) Box {
                 IconButton(onClick = { menu = true }) { Icon(NIcons.MoreVert, L.t("گزینه‌های ${s.name}", "Options for ${s.name}"), tint = MaterialTheme.colorScheme.onSurfaceVariant) }

@@ -52,6 +52,8 @@ fun main(args: Array<String>) {
     // A notification button: hand its command to the running Netino (or, if none runs, do it after starting)
     val command = args.firstOrNull { it.startsWith("netino://") }
     if (!SingleInstance.acquire(wait = "--restarted" in args, command = command)) return
+    // Windows: always as administrator. After the lock, so that a second start only shows the running Netino
+    if (!Elevation.ensure(args)) kotlin.system.exitProcess(0)
     Repository.init(Store.context)
     XrayCore.init(Store.context)
     Controller.init()
@@ -70,6 +72,7 @@ fun main(args: Array<String>) {
     val failures = if (selfTest) SelfTest.run() else 0
     if (!selfTest && (Prefs.connectOnStart || Prefs.stayConnected || "--connect" in args)) Controller.connectAtStart()
     if (!selfTest) Automation.start()
+    if (!selfTest) CoroutineScope(SupervisorJob() + Dispatchers.IO).launch { Autostart.refresh() }
     // The introduction is for a first start, not for those who have been using Netino (nor over the self-test's pages)
     if (!Repository.settings.value.introDone && (selfTest || Prefs.lastConnection.isNotEmpty())) Repository.updateSettings { it.copy(introDone = true) }
     if (!selfTest) CoroutineScope(SupervisorJob() + Dispatchers.IO).launch { Updater.check() }
@@ -178,6 +181,8 @@ fun main(args: Array<String>) {
                 val ui = com.netino.desktop.ui.Ui
                 ui.guideOpen.value = true; kotlinx.coroutines.delay(1500); ui.open(0)
                 for (sheet in listOf(ui.addOpen, ui.finderOpen, ui.paletteOpen)) { sheet.value = true; kotlinx.coroutines.delay(1500); sheet.value = false }
+                // ... and the home page at every size of the window (with NETINO_SHOTS, pictures of all of it)
+                WindowSizes.run(window, windowState)
                 AppLock.set("selftest"); AppLock.lock(); kotlinx.coroutines.delay(1500); AppLock.clear()
                 SelfTest.report("PASS window: drew every tab")
                 Controller.shutdown()
@@ -249,7 +254,10 @@ private fun restoredWindowState(): androidx.compose.ui.window.WindowState {
         placement = if (v[4] > 0) androidx.compose.ui.window.WindowPlacement.Maximized else androidx.compose.ui.window.WindowPlacement.Floating,
         position = if (onScreen) androidx.compose.ui.window.WindowPosition(v[0].dp, v[1].dp)
             else androidx.compose.ui.window.WindowPosition(androidx.compose.ui.Alignment.Center),
-        size = androidx.compose.ui.unit.DpSize(v[2].dp, v[3].dp),
+        // A smaller screen or a larger display scaling since then: no bigger than what there is
+        size = runCatching { java.awt.GraphicsEnvironment.getLocalGraphicsEnvironment().maximumWindowBounds }.getOrNull().let { room ->
+            androidx.compose.ui.unit.DpSize(minOf(v[2], room?.width?.toFloat() ?: v[2]).dp, minOf(v[3], room?.height?.toFloat() ?: v[3]).dp)
+        },
     )
 }
 
@@ -274,10 +282,16 @@ private fun saveBounds(pos: androidx.compose.ui.window.WindowPosition, size: and
 private fun App() {
     val snack = remember { SnackbarHostState() }
     val scope = rememberCoroutineScope()
-    val message: (String) -> Unit = { m -> scope.launch { snack.showSnackbar(m) } }
+    val message: (String) -> Unit = { m -> scope.launch { snack.currentSnackbarData?.dismiss(); snack.showSnackbar(m) } }   // the newest at once, no queue
     val locked by AppLock.locked.collectAsState()
     if (locked) { com.netino.desktop.ui.LockScreen(); return }
-    Scaffold(snackbarHost = { SnackbarHost(snack) }) { pad ->
+    Scaffold(snackbarHost = {
+        // Above the bottom bar, so that the sections stay reachable
+        androidx.compose.foundation.layout.BoxWithConstraints(contentAlignment = androidx.compose.ui.Alignment.BottomCenter) {
+            val bar = com.netino.desktop.ui.navKind(maxWidth) == com.netino.desktop.ui.NavKind.BAR
+            SnackbarHost(snack, Modifier.padding(bottom = if (bar) 88.dp else 8.dp))
+        }
+    }) { pad ->
         Box(Modifier.fillMaxSize().padding(pad)) {
             com.netino.desktop.ui.AdminDialog(message)
             com.netino.desktop.ui.AppShell(message) { tab ->
@@ -300,6 +314,8 @@ private fun shortcut(e: androidx.compose.ui.input.key.KeyEvent): Boolean {
     if (e.type != androidx.compose.ui.input.key.KeyEventType.KeyDown || !e.isCtrlPressed || AppLock.locked.value) return false
     val k = e.key
     val ui = com.netino.desktop.ui.Ui
+    // Not over the introduction, and never a second sheet over an open one
+    if (!Repository.settings.value.introDone || ui.finderOpen.value || ui.addOpen.value || ui.paletteOpen.value || ui.eraseAsk.value) return false
     when (k) {
         androidx.compose.ui.input.key.Key.K -> ui.paletteOpen.value = true
         androidx.compose.ui.input.key.Key.N -> ui.addOpen.value = true

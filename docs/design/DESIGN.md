@@ -117,7 +117,7 @@ headers) are **28dp**; others 24dp, inline 18–20dp. Directional icons (chevron
 | Snackbar | M3 `Snackbar` with "Undo" after delete / connection-type change. |
 | Dialogs | `AlertDialog` (icon, title, text, confirm/dismiss). Emergency dialog shows numbered steps with state. |
 | Bottom bar (Android) | 4 tabs: Home `shield`, Servers `dns`, Usage `data_usage`, Settings `settings`. Icons 28dp, indicator 72×36, labels 14sp (capped at 130% font scale). M3 `NavigationBarItem` has a fixed 64×32 indicator, so build a custom item. |
-| Navigation (Windows) | The Android bottom bar, at every window size. See "Windows app" below. |
+| Navigation (Windows) | The Android bottom bar in a small window, a rail in a medium one, a side menu in a large one. See "Windows app" below. |
 | Connection type (Windows settings) | Two radio cards (`ModeCard`): System proxy / Full tunnel (with `shield_person`). Choosing full tunnel without admin opens "Full tunnel needs admin access" → "Restart as admin". |
 | Starred servers | Star `IconToggleButton` per row in the server sheet; starred rows sort first. |
 
@@ -125,12 +125,17 @@ headers) are **28dp**; others 24dp, inline 18–20dp. Directional icons (chevron
 
 Minimal, one task per screen, every option reachable by keyboard and search.
 
-Since Windows 3.1.0 the app has the Android app's structure, at every window size: where the `W-*` canvases
+Since Windows 3.1.0 the app has the Android app's structure: where the `W-*` canvases
 differ from the Android app, **the Android app wins**. Order, sizes, spacing and icons come from the `A-*` canvases
 and `app/.../ui/`; a change there is repeated here.
 
-- **Shell (`ui/Shell.kt`):** the bottom bar with four tabs (Home `shield`, Servers `dns`, Usage `data_usage`,
-  Settings `settings`) at every width; one centred column of at most 640dp. `Esc` goes one step back.
+- **Shell (`ui/Shell.kt`, `ui/Adaptive.kt`):** four tabs (Home `shield`, Servers `dns`, Usage `data_usage`,
+  Settings `settings`). Since 3.1.1 the navigation follows the window's width (`navKind`): below 640dp the bottom
+  bar, below 1100dp a rail of 92dp at the start side, above that a side menu of 236dp with search and the
+  connection's state. `Esc` goes one step back.
+- **Two panes (`twoPanes`):** a page with 780dp or more for itself (times the text size) shows two parts side by
+  side: Home (connection | servers), Servers (two rows of servers), Usage, Settings (pages | the open page). Narrower,
+  one centred column of at most 640dp. Resizing keeps the scroll position and what is open.
 - **Window:** opens phone-shaped (460×820), smallest size 360×480. Every page scrolls and shows a slim scroll bar
   (`PageBar`); chip rows move with the mouse wheel (`ChipRow`); sheets open at full height (`NetinoSheet`); the text
   of a dialog scrolls while its buttons stay in sight (`AppDialog`); a `Segmented` whose labels don't fit becomes a

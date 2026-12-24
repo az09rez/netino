@@ -100,6 +100,8 @@ object SelfTest {
             check("update channel") { "${UpdateChannel.current.tagPrefix} ${UpdateChannel.current.installedSuffix} portable=${Updater.portable}".also { require(UpdateChannel.current == UpdateChannel.LINUX) } }
             return failures
         }
+        check("administrator") { "elevated ${Win.isAdmin}, token ${Elevation.token()}".also { require(Win.isAdmin && Elevation.token() != null) { it } } }
+        check("autostart") { autostartTest() }
         val iface = Win.defaultInterface()
         check("default interface") { iface ?: error("not found") }
         check("full tunnel") { tunTest(iface) }
@@ -123,6 +125,23 @@ object SelfTest {
         return "HTTP $code through xray; set $set; restored $after (was $before)".also {
             require(set != null && "127.0.0.1" in set && "$port" in set && after == before) { it }
         }
+    }
+
+    /** "Start with Windows" of an older version (a Run key) becomes a logon task with administrator rights, and goes when turned off. */
+    private fun autostartTest(): String {
+        if (!Autostart.available || Autostart.enabled) return "skipped (not a packaged copy, or in use)"
+        val run = "Software\\Microsoft\\Windows\\CurrentVersion\\Run"
+        val hkcu = com.sun.jna.platform.win32.WinReg.HKEY_CURRENT_USER
+        try {
+            Autostart.runKeyOn("\"${Win.launcher}\" --tray")
+            Autostart.refresh()
+            val old = com.sun.jna.platform.win32.Advapi32Util.registryValueExists(hkcu, run, "Netino")
+            val task = ProcessBuilder("schtasks.exe", "/query", "/tn", "Netino", "/xml").start().inputStream.readAllBytes().toString(Charsets.ISO_8859_1).replace("\u0000", "")
+            val on = Autostart.enabled
+            Autostart.enabled = false
+            val good = "HighestAvailable" in task && "PT0S" in task && "--tray" in task && "<DisallowStartIfOnBatteries>false" in task
+            return "on $on, run key left $old, task right $good, off ${!Autostart.enabled}".also { require(on && !old && good && !Autostart.enabled) { "$it: $task" } }
+        } finally { Autostart.enabled = false }
     }
 
     /** WARP from scratch, as the WARP button does: an account, an endpoint scan, then real traffic through it. */

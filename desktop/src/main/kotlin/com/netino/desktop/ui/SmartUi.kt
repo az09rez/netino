@@ -38,6 +38,7 @@ import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -54,6 +55,8 @@ import androidx.compose.ui.unit.dp
 import com.netino.desktop.ConnState
 import com.netino.desktop.Controller
 import com.netino.desktop.L
+import com.netino.desktop.Traffic
+import com.netino.desktop.ui.NIcons
 import com.netino.vpn.core.DataCap
 import com.netino.vpn.core.Warp
 import com.netino.vpn.data.CapPeriod
@@ -90,7 +93,7 @@ fun ExitCard() {
     val exit by Controller.exit.collectAsState()
     val busy by Controller.exitBusy.collectAsState()
     val health by Controller.health.collectAsState()
-    var open by remember { mutableStateOf(false) }
+    var open by rememberSaveable { mutableStateOf(false) }
     Surface(onClick = { open = !open }, shape = MaterialTheme.shapes.large, color = cs.surfaceContainer,
         modifier = Modifier.fillMaxWidth().animateContentSize(LocalMotion.current.spec(Motion.Medium))) {
         Column {
@@ -185,7 +188,7 @@ fun FinderSheet(onPick: (Server) -> Unit, onDismiss: () -> Unit) {
             }
             ChipRow(contentPadding = PaddingValues(horizontal = 16.dp)) {
                 items(options, key = { it.first }) { (key, label) ->
-                    FilterChip(scope == key, onClick = { scope = key }, label = { Text(label, maxLines = 1) }, shape = RoundedCornerShape(12.dp))
+                    FilterChip(scope == key, onClick = { scope = key }, elevation = null, label = { Text(label, maxLines = 1) }, shape = RoundedCornerShape(12.dp))
                 }
             }
             Row(Modifier.fillMaxWidth().heightIn(min = 48.dp).padding(horizontal = 24.dp), verticalAlignment = Alignment.CenterVertically,
@@ -212,7 +215,7 @@ fun FinderSheet(onPick: (Server) -> Unit, onDismiss: () -> Unit) {
                         verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
                         ServerAvatar(s.protocol, 36)
                         Column(Modifier.weight(1f)) {
-                            Text(s.name, style = MaterialTheme.typography.bodyMedium, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                            NameText(s.name, style = MaterialTheme.typography.bodyMedium, fontWeight = FontWeight.SemiBold)
                             f?.downKBps?.let {
                                 Text("↓ " + localDigits(formatBits((it * 1024).toLong())), style = MaterialTheme.typography.bodySmall, color = cs.onSurfaceVariant)
                             }

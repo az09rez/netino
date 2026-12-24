@@ -153,7 +153,7 @@ private fun WelcomePage() {
         Image(painterResource("netino.png"), L.t("لوگوی نتینو", "Netino logo"), Modifier.size(140.dp))
         Text(L.t("به نتینو خوش آمدید", "Welcome to Netino"), style = MaterialTheme.typography.headlineMedium.copy(fontSize = 30.sp), fontWeight = FontWeight.Bold,
             textAlign = TextAlign.Center)
-        Text(L.t("اینترنت آزاد، رایگان و آرام؛\nفقط با یک لمس.", "Free, open, calm internet —\njust one tap away."), style = MaterialTheme.typography.bodyLarge.copy(fontSize = 17.sp), textAlign = TextAlign.Center,
+        Text(L.t("اینترنت آزاد، رایگان و آرام؛\nفقط با یک کلیک.", "Free, open, calm internet —\njust one click away."), style = MaterialTheme.typography.bodyLarge.copy(fontSize = 17.sp), textAlign = TextAlign.Center,
             color = MaterialTheme.colorScheme.onSurfaceVariant)
         // The first thing to get right: the rest of the introduction is then read in that language
         val options = listOf("fa" to "فارسی", "en" to "English")
@@ -164,7 +164,7 @@ private fun WelcomePage() {
 private class Tip(val icon: ImageVector, val title: String, val body: String, val light: Pair<Long, Long>, val dark: Pair<Long, Long>)
 
 private fun tips() = listOf(
-    Tip(NIcons.TouchApp, L.t("یک دکمه برای اتصال", "One button to connect"), L.t("لازم نیست چیزی بدانید؛ فقط لمس کنید.", "Nothing to learn — just tap."), 0xFFD6E7FF to 0xFF0A3A73, 0xFF0D3F78 to 0xFFD6E7FF),
+    Tip(NIcons.TouchApp, L.t("یک دکمه برای اتصال", "One button to connect"), L.t("لازم نیست چیزی بدانید؛ فقط کلیک کنید.", "Nothing to learn, just click."), 0xFFD6E7FF to 0xFF0A3A73, 0xFF0D3F78 to 0xFFD6E7FF),
     Tip(NIcons.ListAlt, L.t("لیست رایگان داخلی", "Built-in free list"), L.t("کانفیگ‌های رایگان نتینو همیشه به‌روزند.", "Netino’s free configs are always up to date."), 0xFFDDF3C8 to 0xFF2C5A08, 0xFF22420A to 0xFFC8F09E),
     Tip(NIcons.Shield, L.t("کار در شرایط فیلترینگ", "Works under filtering"), L.t("فرگمنت، آی‌پی تمیز و WARP؛ خودکار.", "Fragment, clean IP and WARP — automatically."), 0xFFFEF3DC to 0xFF5C3700, 0xFF3A2A06 to 0xFFFBBF24),
 )

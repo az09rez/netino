@@ -2,6 +2,7 @@ package com.netino.desktop.ui
 
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
@@ -12,6 +13,7 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.lazy.rememberLazyListState
+import androidx.compose.foundation.rememberScrollbarAdapter
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
@@ -19,6 +21,8 @@ import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.remember
@@ -28,6 +32,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import com.netino.desktop.L
+import com.netino.desktop.ui.NIcons
 import com.netino.vpn.data.Repository
 import kotlinx.coroutines.flow.first
 
@@ -37,8 +42,8 @@ internal fun guide(): List<Pair<String, String>> = listOf(
         "در صفحهٔ خانه دکمهٔ «WARP» را بزنید: کانفیگ لازم ندارد. یا «سریع‌ترین» را بزنید تا از لیست رایگان نتینو استفاده شود. اگر کانفیگ یا اشتراک خودتان را دارید، با + در صفحهٔ سرورها اضافه‌اش کنید.",
         "On the home page press WARP: it needs no config. Or press Fastest to use Netino's free list. If you have your own config or subscription, add it with + on the Servers page."),
     L.t("پراکسی سیستم یا تونل کامل؟", "System proxy or full tunnel?") to L.t(
-        "در تنظیمات ← اتصال هوشمند انتخاب می‌شود. پراکسی سیستم ساده است و برای مرورگرها و بیشتر برنامه‌ها کافی است. تونل کامل (ویندوز) همهٔ برنامه‌ها را از VPN رد می‌کند، حتی بازی‌ها و تلگرام دسکتاپ، ولی دسترسی ادمین می‌خواهد.",
-        "Chosen in Settings → Smart connection. The system proxy is simple and enough for browsers and most programs. The full tunnel (Windows) takes every program through the VPN, games and desktop apps too, but needs administrator rights."),
+        "در تنظیمات ← اتصال هوشمند انتخاب می‌شود. پراکسی سیستم ساده است و برای مرورگرها و بیشتر برنامه‌ها کافی است. تونل کامل (ویندوز) همهٔ برنامه‌ها را از VPN رد می‌کند، حتی بازی‌ها و تلگرام دسکتاپ. نتینو برای همین با دسترسی ادمین باز می‌شود؛ در پنجرهٔ اجازهٔ ویندوز «Yes» را بزنید.",
+        "Chosen in Settings → Smart connection. The system proxy is simple and enough for browsers and most programs. The full tunnel (Windows) takes every program through the VPN, games and desktop apps too. That is why Netino opens as administrator: press \"Yes\" in Windows' prompt."),
     L.t("کدام دکمه را بزنم؟", "Which button should I use?") to L.t(
         "• دکمهٔ گرد به سروری وصل می‌شود که در کارت زیرش نوشته شده (برای انتخاب سرور دیگر روی کارت بزنید).\n• «سریع‌ترین» سرورهای محدودهٔ انتخابی را تست می‌کند و در حالت خودکار به بهترین‌ها وصل می‌شود.\n• «WARP» کانفیگ نمی‌خواهد و روی بیشتر شبکه‌ها کار می‌کند.\n• Ctrl+K جست‌وجو در همهٔ کارها و تنظیمات است.",
         "• The round button connects to the server on the card below it (click the card to pick another).\n• Fastest tests the servers of the chosen scope and connects to the best ones in auto mode.\n• WARP needs no config and works on most networks.\n• Ctrl+K searches every action and setting."),
@@ -76,45 +81,50 @@ internal fun guide(): List<Pair<String, String>> = listOf(
 
 @Composable
 fun GuideScreen(onBack: () -> Unit) {
-    val topic = Ui.guideTopic.value
+    val topic by Ui.guideTopic.collectAsState()
     val topics = guide()
-    var open by remember { mutableIntStateOf(topic) }
+    var open by remember(topic) { mutableIntStateOf(topic) }
+    val list = rememberLazyListState()
+    LaunchedEffect(topic) { list.scrollToItem(topic) }
     Surface(Modifier.fillMaxSize(), color = MaterialTheme.colorScheme.background) {
         Column {
             Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.padding(8.dp)) {
                 IconButton(onClick = onBack) { Icon(NIcons.ArrowBack, L.t("بازگشت", "Back")) }
                 Text(L.t("راهنما", "Guide"), style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Bold)
             }
-            LazyColumn(
-                state = rememberLazyListState(topic),
-                contentPadding = PaddingValues(start = 16.dp, end = 16.dp, bottom = 24.dp),
-                verticalArrangement = Arrangement.spacedBy(8.dp),
-            ) {
-                itemsIndexed(topics) { i, (q, a) ->
-                    Surface(
-                        onClick = { open = if (open == i) -1 else i },
-                        shape = MaterialTheme.shapes.medium,
-                        color = MaterialTheme.colorScheme.surfaceContainerLow,
-                        modifier = Modifier.fillMaxWidth(),
-                    ) {
-                        Column(Modifier.padding(16.dp)) {
-                            Row(verticalAlignment = Alignment.CenterVertically) {
-                                Text(q, style = MaterialTheme.typography.titleMedium, modifier = Modifier.weight(1f))
-                                Icon(if (open == i) NIcons.ExpandLess else NIcons.ExpandMore, null,
-                                    tint = MaterialTheme.colorScheme.onSurfaceVariant)
-                            }
-                            AnimatedVisibility(open == i) {
-                                Text(a, style = MaterialTheme.typography.bodyMedium,
-                                    color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.padding(top = 10.dp))
+            Box(Modifier.weight(1f)) {
+                LazyColumn(
+                    Modifier.fillMaxSize(), state = list,
+                    contentPadding = PaddingValues(start = 16.dp, end = 16.dp, bottom = 24.dp),
+                    verticalArrangement = Arrangement.spacedBy(8.dp),
+                ) {
+                    itemsIndexed(topics) { i, (q, a) ->
+                        Surface(
+                            onClick = { open = if (open == i) -1 else i },
+                            shape = MaterialTheme.shapes.medium,
+                            color = MaterialTheme.colorScheme.surfaceContainerLow,
+                            modifier = Modifier.fillMaxWidth(),
+                        ) {
+                            Column(Modifier.padding(16.dp)) {
+                                Row(verticalAlignment = Alignment.CenterVertically) {
+                                    Text(q, style = MaterialTheme.typography.titleMedium, modifier = Modifier.weight(1f))
+                                    Icon(if (open == i) NIcons.ExpandLess else NIcons.ExpandMore, null,
+                                        tint = MaterialTheme.colorScheme.onSurfaceVariant)
+                                }
+                                AnimatedVisibility(open == i) {
+                                    Text(a, style = MaterialTheme.typography.bodyMedium,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.padding(top = 10.dp))
+                                }
                             }
                         }
                     }
-                }
-                item {
-                    OutlinedButton(onClick = { Repository.updateSettings { it.copy(introDone = false) } }, modifier = Modifier.fillMaxWidth().padding(top = 8.dp).heightIn(min = 52.dp)) {
-                        Text(L.t("نمایش دوبارهٔ معرفی", "Show the introduction again"))
+                    item {
+                        OutlinedButton(onClick = { Repository.updateSettings { it.copy(introDone = false) } }, modifier = Modifier.fillMaxWidth().padding(top = 8.dp).heightIn(min = 52.dp)) {
+                            Text(L.t("نمایش دوبارهٔ معرفی", "Show the introduction again"))
+                        }
                     }
                 }
+                PageBar(rememberScrollbarAdapter(list))
             }
         }
     }

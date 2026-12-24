@@ -49,6 +49,8 @@ import com.netino.desktop.L
 import com.netino.desktop.Lan
 import com.netino.desktop.OfflineShare
 import com.netino.desktop.Platform
+import com.netino.desktop.Problems
+import com.netino.desktop.ui.NIcons
 import com.netino.vpn.core.GeoFiles
 import com.netino.vpn.core.NationalNet
 import com.netino.vpn.core.Warp
@@ -141,7 +143,7 @@ internal fun NationalReady(onMessage: (String) -> Unit) {
             scope.launch {
                 GeoFiles.update { f -> geoProgress = f }
                     .onSuccess { Repository.updateSettings { it.copy(geoUpdatedAt = System.currentTimeMillis()) } }
-                    .onFailure { onMessage(L.t("دانلود نشد: ${it.message}", "Download failed: ${it.message}")) }
+                    .onFailure { onMessage(L.t("دانلود نشد: ${Problems.text(it)}", "Download failed: ${Problems.text(it)}")) }
                 geoProgress = null
             }
         }) { Text(L.t("دانلود", "Download")) }
@@ -231,7 +233,7 @@ internal fun OfflineShareCard(onMessage: (String) -> Unit) {
         else OutlinedButton(onClick = {
             progress = 0f
             scope.launch {
-                OfflineShare.fetchApk { progress = it }.onSuccess { apk = it }.onFailure { onMessage(L.t("دانلود نشد: ${it.message}", "Download failed: ${it.message}")) }
+                OfflineShare.fetchApk { progress = it }.onSuccess { apk = it }.onFailure { onMessage(L.t("دانلود نشد: ${Problems.text(it)}", "Download failed: ${Problems.text(it)}")) }
                 progress = null
             }
         }) { Text(if (apk == null) L.t("دانلود", "Download") else L.t("به‌روزرسانی", "Update")) }

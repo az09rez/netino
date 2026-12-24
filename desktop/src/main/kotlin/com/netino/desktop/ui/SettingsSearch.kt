@@ -164,7 +164,7 @@ private fun Modifier.focusTarget(wait: Long = 0, pick: (SearchFocus) -> SearchFo
     val requester = remember { BringIntoViewRequester() }
     val tint = remember { Animatable(0f) }
     LaunchedEffect(target) {
-        if (target == null) return@LaunchedEffect
+        if (target == null) { tint.snapTo(0f); return@LaunchedEffect }   // left before the mark had faded
         if (wait > 0) { delay(wait); if (target.found) return@LaunchedEffect }
         tint.snapTo(1f)
         // The page is still being laid out and the keyboard closing, which can cut the scroll short: once more after that
