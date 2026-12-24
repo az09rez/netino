@@ -13,7 +13,7 @@ plugins {
 
 // The Windows app's own version, released as "windows-v<version>" (the Android app has its own): a change to
 // one doesn't offer an update to the other. MSI needs numbers only, and each release a higher one.
-val appVersion = "3.0.0"
+val appVersion = "3.1.0"
 /** true: main publishes this version as a GitHub pre-release, offered only to people who turned test versions on. */
 val betaRelease = false
 // The Linux app's own version, released as "linux-v<version>" by .github/workflows/linux.yml: its own update

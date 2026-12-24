@@ -1,21 +1,15 @@
 package com.netino.desktop.ui
 
 import androidx.compose.foundation.layout.Arrangement
-import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
-import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
-import androidx.compose.foundation.layout.widthIn
-import androidx.compose.material3.DropdownMenu
-import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.Icon
-import androidx.compose.material3.InputChip
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
@@ -42,7 +36,9 @@ import com.netino.vpn.core.XrayCore
 import com.netino.vpn.data.Repository
 import com.netino.vpn.data.SplitMode
 import java.io.File
+import java.net.Proxy
 import java.security.SecureRandom
+import kotlinx.coroutines.flow.map
 
 /** Programs, sites and IPs that skip the VPN (or, for sites, the only ones that use it). */
 @OptIn(ExperimentalLayoutApi::class)
@@ -79,11 +75,11 @@ fun DirectSettings(onMessage: (String) -> Unit) {
     if (split.routeMode != SplitMode.OFF) {
         var domains by remember(split.domains) { mutableStateOf(split.domains.joinToString("\n")) }
         var ips by remember(split.ips) { mutableStateOf(split.ips.joinToString("\n")) }
-        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+        Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
             OutlinedTextField(domains, { domains = it }, label = { Text(L.t("دامنه‌ها (هر خط یکی)", "Domains (one per line)")) },
-                placeholder = { Text("example.com\ndomain:ir\ngeosite:category-ir") }, modifier = Modifier.weight(1f).heightIn(min = 120.dp))
+                placeholder = { Text("example.com\ndomain:ir\ngeosite:category-ir") }, modifier = Modifier.fillMaxWidth().heightIn(min = 120.dp))
             OutlinedTextField(ips, { ips = it }, label = { Text(L.t("IPها (هر خط یکی)", "IPs (one per line)")) },
-                placeholder = { Text("1.2.3.4\n10.0.0.0/8\ngeoip:ir") }, modifier = Modifier.weight(1f).heightIn(min = 120.dp))
+                placeholder = { Text("1.2.3.4\n10.0.0.0/8\ngeoip:ir") }, modifier = Modifier.fillMaxWidth().heightIn(min = 120.dp))
         }
         TextButton(onClick = {
             val geo = XrayCore.hasGeoFiles
@@ -122,7 +118,7 @@ internal fun runningPrograms(): List<String> = if (Platform.isLinux) runCatching
 @Composable
 fun LanSettings() {
     var on by remember { mutableStateOf(Prefs.shareLan) }
-    Toggle(L.t("اشتراک اتصال در شبکهٔ محلی", "Share the connection on the local network"),
+    Toggle(L.t("اشتراک با دستگاه‌های دیگر", "Share with other devices"),
         L.t("گوشی و دستگاه‌های دیگرِ همین وای‌فای از اتصال این کامپیوتر استفاده می‌کنند. فقط از شبکهٔ محلی قابل دسترسی است.",
             "Phones and other devices on the same Wi-Fi use this computer's connection. Reachable from the local network only."),
         on) { on = it; Prefs.shareLan = it; Controller.reapply() }
@@ -148,7 +144,7 @@ fun LanSettings() {
     addresses.forEach { ip ->
         Row(verticalAlignment = Alignment.CenterVertically) {
             Column(Modifier.weight(1f)) {
-                Text("HTTP  $ip:${Controller.LAN_HTTP}   •   SOCKS5  $ip:${Controller.LAN_SOCKS}", style = MaterialTheme.typography.bodyMedium)
+                Text("HTTP  $ip:${Controller.LAN_HTTP}\nSOCKS5  $ip:${Controller.LAN_SOCKS}", style = MaterialTheme.typography.bodyMedium)
                 if (auth) Text(L.t("نام کاربری: ${s.lanUser}   رمز: ${s.lanPass}", "User: ${s.lanUser}   Password: ${s.lanPass}"),
                     style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
             }

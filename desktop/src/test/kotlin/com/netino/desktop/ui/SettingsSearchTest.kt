@@ -24,14 +24,15 @@ class SettingsSearchTest {
         assertEquals(emptyList(), bad)
         assertEquals(emptyList(), cards.map { it.id }.filter { id -> SETTINGS_INDEX.none { it.card == id } })
         assertEquals(cards.size, cards.map { it.id }.toSet().size, "ids are unique")
-        assertEquals(emptyList(), SETTINGS_CATS.map { it.id }.filter { c -> cards.none { it.cat == c } })
+        assertEquals(emptyList(), (SETTINGS_CATS.map { it.id } + MAIN).filter { c -> cards.none { it.cat == c } })
     }
 
     /** What people type for the things they ask about finds them, in both languages. */
     @Test fun findsWhatPeopleType() {
         fun found(q: String) = SETTINGS_INDEX.filter { matches(q, it.keys) }.map { it.card }
-        mapOf("وایرگارد" to "wg", "wireguard" to "wg", "دی ان اس" to "dns", "dns" to "dns", "روتینگ" to "route", "kill" to "system", "قطع امن" to "system",
-            "ipv6" to "dns", "mtu" to "wg", "رمز" to "lock", "پینگ" to "tune", "تبلیغات" to "iran", "آفلاین" to "offline").forEach { (q, card) ->
+        mapOf("وایرگارد" to "smart", "wireguard" to "smart", "دی ان اس" to "privacy", "dns" to "privacy", "روتینگ" to "split", "kill" to "system", "قطع امن" to "system",
+            "ipv6" to "privacy", "mtu" to "smart", "رمز" to "privacy", "پینگ" to "smart", "تبلیغات" to "privacy", "آفلاین" to "offline",
+            "فرگمنت" to "anti", "هات‌اسپات" to "route", "10811" to "route", "آپدیت" to "about", "wipe" to "more").forEach { (q, card) ->
             assertTrue(card in found(q), "$q → ${found(q)}")
         }
     }
