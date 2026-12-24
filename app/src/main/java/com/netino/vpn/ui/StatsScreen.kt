@@ -21,6 +21,7 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
@@ -84,9 +85,12 @@ private fun lastDays(usage: List<DailyUsage>, n: Int): List<DailyUsage> {
     }
 }
 
-/** Totals per period, a 30-day chart, the daily list, and (folded away) the event log. */
+/** Position of the event log in the usage page's list (the last item). */
+private const val LOG_ITEM = 6
+
+/** Totals per period, a 30-day chart, the daily list, and (folded away) the event log; [showLog] opens it at the log. */
 @Composable
-fun StatsScreen(modifier: Modifier) {
+fun StatsScreen(modifier: Modifier, showLog: Boolean = false) {
     val usage by Repository.usage.collectAsStateWithLifecycle()
     val log by VpnController.log.collectAsStateWithLifecycle()
     val ctx = LocalContext.current
@@ -95,11 +99,11 @@ fun StatsScreen(modifier: Modifier) {
     val month = DayKey.format(Date()).take(7)
     val timeFmt = remember { SimpleDateFormat("HH:mm:ss", Locale.getDefault()) }
     var netReport by remember { mutableStateOf(false) }
-    var logOpen by remember { mutableStateOf(false) }
+    var logOpen by remember { mutableStateOf(showLog) }
     if (netReport) NetReportDialog(onDismiss = { netReport = false })
 
     LazyColumn(
-        modifier.statusBarsPadding(),
+        modifier.statusBarsPadding(), state = rememberLazyListState(if (showLog) LOG_ITEM else 0),
         contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 20.dp, bottom = 24.dp),
         verticalArrangement = Arrangement.spacedBy(12.dp),
     ) {

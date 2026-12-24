@@ -11,11 +11,13 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.outlined.HelpOutline
 import androidx.compose.material.icons.automirrored.outlined.KeyboardArrowRight
@@ -35,7 +37,9 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
@@ -66,7 +70,9 @@ import androidx.compose.material3.IconButton
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.activity.compose.BackHandler
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.style.TextAlign
@@ -85,19 +91,20 @@ import android.widget.Toast
 import androidx.compose.runtime.rememberCoroutineScope
 import kotlinx.coroutines.launch
 
-private val DNS_OPTIONS = listOf(
+internal val DNS_OPTIONS = listOf(
     "Cloudflare" to "https://1.1.1.1/dns-query",
     "Quad9" to "https://dns.quad9.net/dns-query",
     "Google" to "https://dns.google/dns-query",
 )
-private val TEST_URLS = listOf(
+internal val TEST_URLS = listOf(
     "Google" to "https://www.gstatic.com/generate_204",
     "Cloudflare" to "https://cp.cloudflare.com/generate_204",
 )
 
 @Composable
 fun SettingsScreen(
-    modifier: Modifier, openSplit: () -> Unit, openAutoConnect: () -> Unit, openGuide: () -> Unit, onNational: () -> Unit,
+    modifier: Modifier, openSplit: (tab: Int) -> Unit, openAutoConnect: () -> Unit, openGuide: (topic: Int) -> Unit, onNational: () -> Unit,
+    openUsage: (log: Boolean) -> Unit, openServers: () -> Unit, query: String, onQuery: (String) -> Unit,
     onExport: (String) -> Unit, onImport: (String) -> Unit, onAppLock: (Boolean) -> Unit,
 ) {
     val s by Repository.settings.collectAsStateWithLifecycle()
@@ -110,18 +117,59 @@ fun SettingsScreen(
 
     // Categories on the main page; each opens its own page (the settings grew too long for one list)
     var page by rememberSaveable { mutableStateOf<String?>(null) }
-    BackHandler(enabled = page != null) { page = null }
+    // Search over every page; Back from an opened result returns to the results
+    var focusRow by remember { mutableStateOf<SearchFocus?>(null) }
+    val keyboard = LocalFocusManager.current
+    val searching = page == null && query.isNotBlank()
+    val config = LocalConfiguration.current
+    val index = remember(config) { lazy { SettingsIndex(ctx) } }
+    val hits = remember(query, s, index, searching) { if (searching) index.value.search(query, s) else emptyList() }
+    fun checkUpdates() {
+        scope.launch {
+            val r = Updater.check(ctx, force = true)
+            Toast.makeText(ctx, if (r != null) ctx.getString(R.string.update_title, r.version) else ctx.getString(R.string.update_none),
+                Toast.LENGTH_SHORT).show()
+        }
+    }
+    fun open(d: SettingsDest) {
+        keyboard.clearFocus()
+        when (d) {
+            is SettingsDest.Page -> {
+                focusRow = if (d.row == 0) null else SearchFocus(ctx.getString(d.row)) { focusRow = null }
+                page = d.key
+            }
+            is SettingsDest.Split -> openSplit(d.tab)
+            SettingsDest.AutoConnect -> openAutoConnect()
+            SettingsDest.NetReport -> netReport = true
+            SettingsDest.Wipe -> confirmWipe = true
+            SettingsDest.CheckUpdates -> checkUpdates()
+            is SettingsDest.Usage -> openUsage(d.log)
+            SettingsDest.Servers -> openServers()
+            is SettingsDest.Guide -> openGuide(d.topic)
+        }
+    }
+    fun closePage() { page = null; focusRow = null }
+    BackHandler(enabled = page == null && query.isNotEmpty()) { onQuery("") }
+    BackHandler(enabled = page != null) { closePage() }
+    // Each page, and each search, starts at its top; the main page keeps its place
+    val mainList = rememberLazyListState()
+    val pageList = key(page) { rememberLazyListState() }
+    val hitList = key(query) { rememberLazyListState() }
+    CompositionLocalProvider(LocalSearchFocus provides focusRow) {
+    Column(modifier.statusBarsPadding().imePadding()) {
+    if (page == null) Column(Modifier.padding(start = 16.dp, end = 16.dp, top = 16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+        Text(stringResource(R.string.settings), style = MaterialTheme.typography.headlineSmall.copy(fontSize = 24.sp),
+            fontWeight = FontWeight.SemiBold, modifier = Modifier.padding(top = 4.dp))
+        SettingsSearchField(query, onQuery)
+    }
     LazyColumn(
-        modifier.statusBarsPadding(),
-        contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 16.dp, bottom = 32.dp),
+        Modifier.weight(1f), state = if (page != null) pageList else if (searching) hitList else mainList,
+        contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = if (page == null) 12.dp else 16.dp, bottom = 32.dp),
         verticalArrangement = Arrangement.spacedBy(12.dp),
     ) {
         val p = page
-        if (p == null) {
-            item {
-                Text(stringResource(R.string.settings), style = MaterialTheme.typography.headlineSmall.copy(fontSize = 24.sp),
-                    fontWeight = FontWeight.SemiBold, modifier = Modifier.padding(top = 4.dp, bottom = 8.dp))
-            }
+        if (searching) settingsResults(query, hits, ::open)
+        else if (p == null) {
             item {
                 Surface(shape = RoundedCornerShape(24.dp), color = MaterialTheme.colorScheme.surfaceContainer) {
                     Column(Modifier.padding(vertical = 4.dp)) {
@@ -132,7 +180,7 @@ fun SettingsScreen(
             item {
                 Surface(shape = RoundedCornerShape(24.dp), color = MaterialTheme.colorScheme.surfaceContainer) {
                     Column(Modifier.padding(vertical = 4.dp)) {
-                        PlainRow(Icons.AutoMirrored.Outlined.HelpOutline, stringResource(R.string.guide), onClick = openGuide, trailing = {
+                        PlainRow(Icons.AutoMirrored.Outlined.HelpOutline, stringResource(R.string.guide), onClick = { openGuide(0) }, trailing = {
                             // The guide is inside the app: it opens without internet
                             Surface(shape = CircleShape, color = MaterialTheme.status.goodContainer, contentColor = MaterialTheme.status.goodText) {
                                 Row(Modifier.height(26.dp).padding(horizontal = 10.dp), verticalAlignment = Alignment.CenterVertically,
@@ -156,13 +204,7 @@ fun SettingsScreen(
                         style = MaterialTheme.typography.bodyMedium.copy(fontSize = 14.sp), color = MaterialTheme.colorScheme.onSurfaceVariant)
                     Text(stringResource(R.string.core_line, XrayCore.version), style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant, textAlign = TextAlign.Center)
-                    TextButton(onClick = {
-                        scope.launch {
-                            val r = Updater.check(ctx, force = true)
-                            Toast.makeText(ctx, if (r != null) ctx.getString(R.string.update_title, r.version) else ctx.getString(R.string.update_none),
-                                Toast.LENGTH_SHORT).show()
-                        }
-                    }) { Text(stringResource(R.string.check_updates)) }
+                    TextButton(onClick = ::checkUpdates) { Text(stringResource(R.string.check_updates)) }
                 }
             }
         } else {
@@ -170,7 +212,7 @@ fun SettingsScreen(
             item {
                 Row(Modifier.heightIn(min = 64.dp).padding(bottom = 4.dp), verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.spacedBy(4.dp)) {
-                    IconButton(onClick = { page = null }) { Icon(Icons.AutoMirrored.Outlined.ArrowBack, stringResource(R.string.back)) }
+                    IconButton(onClick = ::closePage) { Icon(Icons.AutoMirrored.Outlined.ArrowBack, stringResource(R.string.back)) }
                     Text(stringResource(title), style = MaterialTheme.typography.headlineSmall.copy(fontSize = 22.sp), fontWeight = FontWeight.SemiBold,
                         modifier = Modifier.semantics { heading() })
                 }
@@ -247,7 +289,7 @@ fun SettingsScreen(
                 "anti" -> item { AntiCensorshipCard() }
                 "routing" -> {
                     item { RoutingSharingCard() }
-                    item { NavRow(Icons.Outlined.AltRoute, stringResource(R.string.split_tunnel), stringResource(R.string.split_tunnel_desc), onClick = openSplit) }
+                    item { NavRow(Icons.Outlined.AltRoute, stringResource(R.string.split_tunnel), stringResource(R.string.split_tunnel_desc), onClick = { openSplit(0) }) }
                 }
                 "auto" -> {
                     item { AutoScheduleCard() }
@@ -305,6 +347,8 @@ fun SettingsScreen(
             }
         }
     }
+    }
+    }
 
     if (confirmWipe) AlertDialog(
         onDismissRequest = { confirmWipe = false },
@@ -321,7 +365,8 @@ fun SettingsScreen(
 
 @Composable
 private fun Label(text: String) =
-    Text(text, style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.padding(bottom = 6.dp))
+    Text(text, style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant,
+        modifier = Modifier.padding(bottom = 6.dp).searchTarget(text))
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -340,7 +385,7 @@ internal fun <T> Segmented(options: List<Pair<T, String>>, selected: T, onSelect
 private fun NavRow(icon: ImageVector, title: String, desc: String, flat: Boolean = false, onClick: () -> Unit) {
     val cs = MaterialTheme.colorScheme
     Surface(onClick = onClick, shape = if (flat) MaterialTheme.shapes.small else RoundedCornerShape(24.dp),
-        color = if (flat) Color.Transparent else cs.surfaceContainer, modifier = Modifier.fillMaxWidth()) {
+        color = if (flat) Color.Transparent else cs.surfaceContainer, modifier = Modifier.fillMaxWidth().searchTarget(title)) {
         Row(Modifier.heightIn(min = 72.dp).padding(horizontal = if (flat) 0.dp else 16.dp, vertical = 10.dp),
             verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(14.dp)) {
             Icon(icon, null, tint = cs.primary)
@@ -388,7 +433,7 @@ private fun PlainRow(icon: ImageVector, title: String, tint: Color? = null, trai
 }
 
 /** Icon tile colors (light / dark), the same family as the protocol avatars. */
-private enum class Tint(val light: Pair<Long, Long>, val dark: Pair<Long, Long>) {
+internal enum class Tint(val light: Pair<Long, Long>, val dark: Pair<Long, Long>) {
     BLUE(0xFFD6E7FF to 0xFF0A3A73, 0xFF0D3F78 to 0xFFD6E7FF),
     TEAL(0xFFCCF0EE to 0xFF0B5550, 0xFF0B3A37 to 0xFFB5EFEA),
     GREEN(0xFFDDF3C8 to 0xFF2C5A08, 0xFF22420A to 0xFFC8F09E),
@@ -399,9 +444,9 @@ private enum class Tint(val light: Pair<Long, Long>, val dark: Pair<Long, Long>)
     fun colors(dark: Boolean): Pair<Color, Color> = (if (dark) this.dark else light).let { Color(it.first) to Color(it.second) }
 }
 
-private data class SettingsPage(val key: String, val icon: ImageVector, val title: Int, val desc: Int, val tint: Tint)
+internal data class SettingsPage(val key: String, val icon: ImageVector, val title: Int, val desc: Int, val tint: Tint)
 
-private val SETTINGS_PAGES = listOf(
+internal val SETTINGS_PAGES = listOf(
     SettingsPage("general", Icons.Outlined.Tune, R.string.settings_general, R.string.settings_general_desc, Tint.BLUE),
     SettingsPage("connection", Icons.Outlined.AutoMode, R.string.smart_connection, R.string.settings_connection_desc, Tint.TEAL),
     SettingsPage("anti", Icons.Outlined.Security, R.string.anti_censorship, R.string.settings_anti_desc, Tint.GREEN),
