@@ -11,6 +11,7 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
@@ -44,6 +45,7 @@ import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.liveRegion
+import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
@@ -78,6 +80,7 @@ fun HomeScreen(onMessage: (String) -> Unit) {
     var netState by remember { mutableStateOf<NationalNet.State?>(null) }
     LaunchedEffect(idle) { if (idle) netState = NationalNet.check() }
     val stuck by Controller.killStuck.collectAsState()
+    val held by Controller.proxyHeld.collectAsState()
 
     BoxWithConstraints(Modifier.fillMaxSize()) {
         val viewport = maxHeight
@@ -121,7 +124,7 @@ fun HomeScreen(onMessage: (String) -> Unit) {
                 L.t("فقط سایت‌های ایرانی باز می‌شوند: اینترنت ملی", "Only Iranian sites open: national internet"), L.t("اتصال ویژه", "Connect")) {
                 Controller.connectNational { if (!it) onMessage(L.t("هیچ راهی وصل نشد", "Nothing got through")) }
             }
-            Banner(state !is ConnState.Connected && (stuck || com.netino.desktop.KillSwitch.active), BannerKind.BAD, NIcons.Warning,
+            Banner(state !is ConnState.Connected && (stuck || held || com.netino.desktop.KillSwitch.active), BannerKind.BAD, NIcons.Warning,
                 if (stuck) L.t("قطع امن اینترنت را بسته نگه داشته و بدون دسترسی ادمین باز نمی‌شود.", "The kill switch is blocking the internet and needs administrator rights to release.")
                 else L.t("قطع امن روشن است: تا وصل شدن دوباره یا زدن «باز کردن»، اینترنت بسته است.", "Kill switch on: the internet is blocked until it reconnects or you release it."),
                 if (stuck) L.t("اجرا به‌عنوان ادمین", "Run as administrator") else L.t("باز کردن", "Release"),
@@ -223,7 +226,7 @@ private fun LiveTile(label: String, value: String, modifier: Modifier) {
 }
 
 /** Bits per second, as speed tests and ISPs say it. */
-private fun formatBits(bytesPerSec: Long): String {
+internal fun formatBits(bytesPerSec: Long): String {
     val bits = bytesPerSec * 8.0
     return localDigits(when {
         bits >= 1_000_000 -> "%.1f Mbps".format(java.util.Locale.US, bits / 1_000_000)
@@ -336,6 +339,37 @@ private fun SideColumn(state: ConnState, search: SearchProgress?, rescue: Int, i
     }
 }
 
+/** The last minute's download and upload, as on the phone's home page; newest at the end of the line. */
+@Composable
+private fun TrafficChart() {
+    val cs = MaterialTheme.colorScheme
+    val points by Controller.history.collectAsState()
+    val down = cs.primary
+    val up = if (isDarkSurface()) Color(0xFF9BE05A) else BrandGreenDeep
+    val top = points.maxOfOrNull { maxOf(it.first, it.second) } ?: 0L
+    Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+        androidx.compose.foundation.Canvas(Modifier.fillMaxWidth().height(72.dp)
+            .semantics { contentDescription = L.t("سرعت در ۶۰ ثانیهٔ اخیر", "Speed over the last 60 seconds") }) {
+            drawLine(cs.outlineVariant, androidx.compose.ui.geometry.Offset(0f, size.height), androidx.compose.ui.geometry.Offset(size.width, size.height), 1.dp.toPx())
+            if (points.size < 2) return@Canvas
+            // A quiet connection stays a flat line: the scale starts at 10 KB/s
+            val max = top.coerceAtLeast(10 * 1024).toFloat()
+            val step = size.width / 59
+            fun line(value: (Pair<Long, Long>) -> Long) = androidx.compose.ui.graphics.Path().apply {
+                points.forEachIndexed { i, p ->
+                    val x = size.width - (points.lastIndex - i) * step
+                    val y = size.height * (1f - 0.95f * value(p) / max)
+                    if (i == 0) moveTo(x, y) else lineTo(x, y)
+                }
+            }
+            val stroke = androidx.compose.ui.graphics.drawscope.Stroke(2.dp.toPx())
+            drawPath(line { it.first }, down, style = stroke)
+            drawPath(line { it.second }, up, style = stroke)
+        }
+        Text(L.t("۶۰ ثانیهٔ اخیر · بیشترین ", "Last 60 seconds · highest ") + formatBits(top), style = MaterialTheme.typography.labelSmall, color = cs.onSurfaceVariant)
+    }
+}
+
 /** While connected: speeds and volume on one line; opened, the exit address, quality, how programs reach Netino, and the speed test. */
 @Composable
 private fun ConnectionDetails() {
@@ -363,6 +397,7 @@ private fun ConnectionDetails() {
                         LiveTile("↑ " + L.t("آپلود", "Upload"), formatBits(traffic.upBps), Modifier.weight(1f))
                         LiveTile(L.t("حجم", "Volume"), localDigits(formatBytes(traffic.sessionRx + traffic.sessionTx)), Modifier.weight(1f))
                     }
+                    TrafficChart()
                     Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                         Icon(NIcons.CheckCircle, null, Modifier.size(18.dp), tint = MaterialTheme.status.goodText)
                         Text(

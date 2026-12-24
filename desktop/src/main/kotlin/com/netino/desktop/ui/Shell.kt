@@ -120,7 +120,11 @@ object Ui {
         Triple(2, NIcons.Settings, { L.t("تنظیمات", "Settings") }),
     )
 
-    fun openSettings(cat: String) { settingsCat.value = cat; tab.value = 2 }
+    /** What is typed in the settings page's search. */
+    val settingsQuery = MutableStateFlow("")
+
+    /** [query]: shows only what it finds (one setting picked from search everywhere). */
+    fun openSettings(cat: String, query: String = "") { settingsCat.value = cat; settingsQuery.value = query; tab.value = 2 }
 }
 
 private enum class NavSize { MENU, RAIL, BAR }
@@ -314,13 +318,20 @@ private fun paletteItems(onMessage: (String) -> Unit): List<PaletteItem> {
     ) + SETTINGS_CATS.map { c -> PaletteItem(c.icon, c.title(), settings, c.keys, if (c.id == "conn") "Ctrl+," else null) { Ui.openSettings(c.id) } }
 }
 
+/** Every single setting, listed once something is typed: picking one opens its card. */
+private fun settingItems(): List<PaletteItem> = SETTINGS_INDEX.filter { it.shown() }.map { e ->
+    val c = SETTINGS_CATS.first { it.id == e.cat }
+    PaletteItem(c.icon, e.title, L.t("تنظیمات", "Settings") + " · " + c.title(), e.keys) { if (e.card == "debug" || e.card == "guide") Ui.openSettings(e.cat) else Ui.openSettings(e.cat, e.title) }
+}
+
 @Composable
 private fun CommandPalette(onMessage: (String) -> Unit, onDismiss: () -> Unit) {
     val cs = MaterialTheme.colorScheme
     var query by remember { mutableStateOf("") }
     var active by remember { mutableIntStateOf(0) }
     val items = remember { paletteItems(onMessage) }
-    val found = items.filter { matches(query, it.label + " " + it.where + " " + it.keys) }
+    val single = remember { settingItems() }
+    val found = (if (query.isBlank()) items else items + single).filter { matches(query, it.label + " " + it.where + " " + it.keys) }
     val focus = remember { FocusRequester() }
     LaunchedEffect(Unit) { focus.requestFocus() }
     fun pick(i: Int) { found.getOrNull(i)?.let { onDismiss(); it.run() } }
@@ -401,7 +412,9 @@ fun TunnelStatusCard() {
             Column(Modifier.weight(1f)) {
                 Text(L.t("ترافیک از اینجا بیرون می‌رود", "Traffic leaves from here"), style = MaterialTheme.typography.bodySmall, color = cs.onSurfaceVariant)
                 val e = exit
-                if (e == null) Text(L.t("در حال سنجش آی‌پی خروجی…", "Measuring the exit address…"), style = MaterialTheme.typography.bodyMedium)
+                val settings by Repository.settings.collectAsState()
+                if (e == null && !settings.exitCheck) Text(L.t("بررسی آی‌پی خروجی خاموش است", "Checking the exit address is off"), style = MaterialTheme.typography.bodyMedium)
+                else if (e == null) Text(L.t("در حال سنجش آی‌پی خروجی…", "Measuring the exit address…"), style = MaterialTheme.typography.bodyMedium)
                 else Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     e.countryCode?.let { cc ->
                         Surface(shape = RoundedCornerShape(6.dp), color = cs.primaryContainer, contentColor = cs.onPrimaryContainer) {
@@ -431,7 +444,7 @@ fun TunnelStatusCard() {
                 }
                 Detail(L.t("نوع اتصال", "Connection type"), if (tun) L.t("تونل کامل: همهٔ برنامه‌ها", "Full tunnel: every program")
                     else L.t("پراکسی سیستم (HTTP ${Controller.LOCAL_HTTP} · SOCKS ${Controller.LOCAL_SOCKS})", "System proxy (HTTP ${Controller.LOCAL_HTTP} · SOCKS ${Controller.LOCAL_SOCKS})"))
-                TextButton(onClick = { Controller.measureExit() }) { Icon(NIcons.Refresh, null, Modifier.size(18.dp)); Spacer(Modifier.width(6.dp)); Text(L.t("سنجش دوباره", "Measure again")) }
+                TextButton(onClick = { Controller.measureExit(force = true) }) { Icon(NIcons.Refresh, null, Modifier.size(18.dp)); Spacer(Modifier.width(6.dp)); Text(L.t("سنجش دوباره", "Measure again")) }
             }
         }
     }

@@ -64,12 +64,15 @@ fun main(args: Array<String>) {
         SubAlerts.check()
         // The Iran lists aren't in the download (they'd double its size): fetched on first start, and kept for a
         // national-internet shutdown, when they can't be fetched any more
-        if (!XrayCore.hasGeoFiles && "--selftest" !in args) GeoFiles.update()
+        if (!XrayCore.hasGeoFiles && Repository.settings.value.geoUpdatedAt >= 0 && "--selftest" !in args) GeoFiles.update()
             .onSuccess { Repository.updateSettings { it.copy(geoUpdatedAt = System.currentTimeMillis()) } }
     }
     val selfTest = "--selftest" in args
     val failures = if (selfTest) SelfTest.run() else 0
-    if (!selfTest && (Prefs.connectOnStart || "--connect" in args)) Controller.connectFastestOrSelected()
+    if (!selfTest && (Prefs.connectOnStart || Prefs.stayConnected || "--connect" in args)) Controller.connectAtStart()
+    if (!selfTest) Automation.start()
+    // The introduction is for a first start, not for those who have been using Netino (nor over the self-test's pages)
+    if (!Repository.settings.value.introDone && (selfTest || Prefs.lastConnection.isNotEmpty())) Repository.updateSettings { it.copy(introDone = true) }
     if (!selfTest) CoroutineScope(SupervisorJob() + Dispatchers.IO).launch { Updater.check() }
     // Some Linux desktops (GNOME without an extension) have no tray: hidden there, Netino couldn't be reached
     val startHidden = "--tray" in args && Platform.hasTray
@@ -77,7 +80,8 @@ fun main(args: Array<String>) {
     if (!selfTest && Prefs.hotkey) Hotkey.start { Controller.toggle() }
     // Subscriptions running out, checked again every few hours
     CoroutineScope(SupervisorJob() + Dispatchers.IO).launch {
-        while (true) { kotlinx.coroutines.delay(6 * 3_600_000L); runCatching { Repository.refreshDueSubscriptions(); SubAlerts.check() } }
+        // Each subscription has its own period (from an hour up); this only looks which are due
+        while (true) { kotlinx.coroutines.delay(30 * 60_000L); runCatching { Repository.refreshDueSubscriptions(); SubAlerts.check() } }
     }
 
     application {
@@ -152,6 +156,11 @@ fun main(args: Array<String>) {
             // Down to a narrow strip: the navigation moves to the bottom and the pages stack (see AppShell)
             LaunchedEffect(Unit) { window.minimumSize = java.awt.Dimension(420, 520) }
             val dark = when (theme) { "light" -> false; "dark" -> true; else -> androidx.compose.foundation.isSystemInDarkTheme() }
+            val hideScreen by Prefs.hideScreenFlow.collectAsState()
+            LaunchedEffect(hideScreen, visible) { Win.setHiddenFromCapture(window.windowHandle, hideScreen) }
+            // App lock: out of sight for a while (in the tray or minimised), the password is asked again
+            val away = !visible || windowState.isMinimized
+            LaunchedEffect(away) { if (away) { kotlinx.coroutines.delay(AppLock.AWAY_MS); AppLock.lock() } }
             LaunchedEffect(dark) { Win.setDarkTitleBar(window.windowHandle, dark) }
             // Opens where it was left, at the size it had
             LaunchedEffect(windowState) {
@@ -161,6 +170,9 @@ fun main(args: Array<String>) {
             // Self-test: the window has to draw every tab without an exception, then the app exits
             if (selfTest) LaunchedEffect(Unit) {
                 for (t in 0..5) { com.netino.desktop.ui.Ui.tab.value = t; kotlinx.coroutines.delay(2500) }
+                // ... and every settings category
+                for (c in com.netino.desktop.ui.settingsCategories()) { com.netino.desktop.ui.Ui.openSettings(c); kotlinx.coroutines.delay(1500) }
+                AppLock.set("selftest"); AppLock.lock(); kotlinx.coroutines.delay(1500); AppLock.clear()
                 SelfTest.report("PASS window: drew every tab")
                 Controller.shutdown()
                 kotlin.system.exitProcess(failures)
@@ -248,8 +260,11 @@ private fun App() {
     val snack = remember { SnackbarHostState() }
     val scope = rememberCoroutineScope()
     val message: (String) -> Unit = { m -> scope.launch { snack.showSnackbar(m) } }
+    val locked by AppLock.locked.collectAsState()
+    if (locked) { com.netino.desktop.ui.LockScreen(); return }
     Scaffold(snackbarHost = { SnackbarHost(snack) }) { pad ->
         Box(Modifier.fillMaxSize().padding(pad)) {
+            com.netino.desktop.ui.IntroDialog(message)
             com.netino.desktop.ui.AdminDialog(message)
             com.netino.desktop.ui.AppShell(message) { tab ->
                 when (tab) {
@@ -270,7 +285,7 @@ private fun App() {
  * disconnect, Ctrl+, settings, Ctrl+1…4 the sections.
  */
 private fun shortcut(e: androidx.compose.ui.input.key.KeyEvent): Boolean {
-    if (e.type != androidx.compose.ui.input.key.KeyEventType.KeyDown || !e.isCtrlPressed) return false
+    if (e.type != androidx.compose.ui.input.key.KeyEventType.KeyDown || !e.isCtrlPressed || AppLock.locked.value) return false
     val k = e.key
     val ui = com.netino.desktop.ui.Ui
     when (k) {
