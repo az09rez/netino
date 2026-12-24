@@ -345,8 +345,10 @@ fun SettingsScreen(
                     Text(stringResource(R.string.applies_next), style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.padding(top = 6.dp))
                 }
+                // In the same item: the settings search scrolls only to rows that are laid out
+                Spacer(Modifier.size(12.dp))
+                DnsLeakCard()
                 }
-                item { DnsLeakCard() }
                 }
                 "backup" -> item { BackupCard(onExport, onImport) }
                 "national" -> item { NationalCard(onNational) }
