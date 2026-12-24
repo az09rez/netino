@@ -181,6 +181,8 @@ fun main(args: Array<String>) {
                 val ui = com.netino.desktop.ui.Ui
                 ui.guideOpen.value = true; kotlinx.coroutines.delay(1500); ui.open(0)
                 for (sheet in listOf(ui.addOpen, ui.finderOpen, ui.paletteOpen)) { sheet.value = true; kotlinx.coroutines.delay(1500); sheet.value = false }
+                // ... and the home page at every size of the window (with NETINO_SHOTS, pictures of all of it)
+                WindowSizes.run(window, windowState)
                 AppLock.set("selftest"); AppLock.lock(); kotlinx.coroutines.delay(1500); AppLock.clear()
                 SelfTest.report("PASS window: drew every tab")
                 Controller.shutdown()

@@ -5,10 +5,10 @@ import java.security.MessageDigest
 import java.util.zip.ZipFile
 
 plugins {
-    kotlin("jvm") version "2.2.20"
-    kotlin("plugin.compose") version "2.2.20"
-    kotlin("plugin.serialization") version "2.2.20"
-    id("org.jetbrains.compose") version "1.9.0"
+    kotlin("jvm") version "2.4.20"
+    kotlin("plugin.compose") version "2.4.20"
+    kotlin("plugin.serialization") version "2.4.20"
+    id("org.jetbrains.compose") version "1.13.0"
 }
 
 // The Windows app's own version, released as "windows-v<version>" (the Android app has its own): a change to
@@ -110,6 +110,8 @@ compose.desktop {
     application {
         mainClass = "com.netino.desktop.MainKt"
         jvmArgs += listOf("-Dfile.encoding=UTF-8", "-Xmx512m")
+        // Windows: what is drawn keeps up with the window's edge while it is resized, instead of being stretched to it
+        jvmArgs += "-Dskiko.rendering.windows.direct3DSynchronousLiveResize=true"
         nativeDistributions {
             targetFormats(TargetFormat.Msi, TargetFormat.Exe, TargetFormat.Deb)
             packageName = "Netino"

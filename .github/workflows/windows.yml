@@ -47,13 +47,26 @@ jobs:
 
       # The real app on Windows: xray.exe, the proxy setting, the full tunnel (the runner is administrator), DPAPI, every tab
       - name: Self-test
+        env:
+          NETINO_SHOTS: ${{ runner.temp }}/shots
         run: |
+          powershell -Command "Set-DisplayResolution -Width 1920 -Height 1080 -Force" || true
           cd desktop/build/compose/binaries/main/app/Netino
           rm -f "$APPDATA/Netino/selftest.txt"
           timeout 480 ./Netino.exe --selftest || true
           cat "$APPDATA/Netino/selftest.txt"
           if grep -q '^FAIL' "$APPDATA/Netino/selftest.txt"; then exit 1; fi
           grep -q '^PASS window' "$APPDATA/Netino/selftest.txt"
+
+      # Temporary, for looking at the real window from a session that can't download artifacts
+      - name: Pictures
+        if: always() && github.ref != 'refs/heads/main'
+        run: |
+          cd "$RUNNER_TEMP/shots"
+          for f in *.png; do
+            magick "$f" -quality 82 "${f%.png}.jpg"
+            echo "@@ ${f%.png}"; base64 -w 3000 "${f%.png}.jpg"; echo "@@ end"
+          done
 
       # The installer and the portable app's launcher, when a certificate is set up (the installed copy needs none:
       # SmartScreen only checks downloaded files)
