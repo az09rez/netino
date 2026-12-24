@@ -13,12 +13,12 @@ plugins {
 
 // The Windows app's own version, released as "windows-v<version>" (the Android app has its own): a change to
 // one doesn't offer an update to the other. MSI needs numbers only, and each release a higher one.
-val appVersion = "2.16.0"
+val appVersion = "2.16.1"
 /** true: main publishes this version as a GitHub pre-release, offered only to people who turned test versions on. */
 val betaRelease = false
 // The Linux app's own version, released as "linux-v<version>" by .github/workflows/linux.yml: its own update
 // channel, so a Linux release never offers an update to Windows or Android, and theirs never reach Linux.
-val linuxVersion = "1.0.0"
+val linuxVersion = "1.0.1"
 /** The same as [betaRelease], for the Linux version. */
 val linuxBetaRelease = false
 // The build runs on the system it packages for (jpackage can't cross-build)
