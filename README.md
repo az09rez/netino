@@ -479,7 +479,7 @@
 - Kill Switch از «VPN همیشه روشن» خود اندروید استفاده می‌کند.
 
 ## ساخت (Build)
-1. فایل `libv2ray.aar` (نسخهٔ فعلی: v26.9.30) را از [AndroidLibXrayLite](https://github.com/2dust/AndroidLibXrayLite/releases) و فایل `hev-socks5-tunnel.aar` (نسخهٔ فعلی: 2.18.0) را از [hev-socks5-tunnel](https://github.com/heiher/hev-socks5-tunnel/releases) در `app/libs/` بگذارید.
+1. فایل `libv2ray.aar` (نسخهٔ فعلی: v26.9.30) را از [AndroidLibXrayLite](https://github.com/2dust/AndroidLibXrayLite/releases) و فایل `hev-socks5-tunnel.aar` (نسخهٔ فعلی: 2.21.0) را از [hev-socks5-tunnel](https://github.com/heiher/hev-socks5-tunnel/releases) در `app/libs/` بگذارید.
 2. (اختیاری) فایل‌های `geoip.dat` و `geosite.dat` را در `app/src/main/assets/` بگذارید.
 3. این دستور را اجرا کنید: `gradlew assembleRelease`. APKها در `app/build/outputs/apk/release/` ساخته می‌شوند.
    کلید امضا در `keystore/` و `keystore.properties` است. این دو را نگه دارید، چون آپدیت‌های بعدی فقط با همین کلید نصب می‌شوند.
