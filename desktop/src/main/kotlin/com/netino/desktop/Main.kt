@@ -277,10 +277,16 @@ private fun saveBounds(pos: androidx.compose.ui.window.WindowPosition, size: and
 private fun App() {
     val snack = remember { SnackbarHostState() }
     val scope = rememberCoroutineScope()
-    val message: (String) -> Unit = { m -> scope.launch { snack.showSnackbar(m) } }
+    val message: (String) -> Unit = { m -> scope.launch { snack.currentSnackbarData?.dismiss(); snack.showSnackbar(m) } }   // the newest at once, no queue
     val locked by AppLock.locked.collectAsState()
     if (locked) { com.netino.desktop.ui.LockScreen(); return }
-    Scaffold(snackbarHost = { SnackbarHost(snack) }) { pad ->
+    Scaffold(snackbarHost = {
+        // Above the bottom bar, so that the sections stay reachable
+        androidx.compose.foundation.layout.BoxWithConstraints(contentAlignment = androidx.compose.ui.Alignment.BottomCenter) {
+            val bar = com.netino.desktop.ui.navKind(maxWidth) == com.netino.desktop.ui.NavKind.BAR
+            SnackbarHost(snack, Modifier.padding(bottom = if (bar) 88.dp else 8.dp))
+        }
+    }) { pad ->
         Box(Modifier.fillMaxSize().padding(pad)) {
             com.netino.desktop.ui.AdminDialog(message)
             com.netino.desktop.ui.AppShell(message) { tab ->
@@ -303,6 +309,8 @@ private fun shortcut(e: androidx.compose.ui.input.key.KeyEvent): Boolean {
     if (e.type != androidx.compose.ui.input.key.KeyEventType.KeyDown || !e.isCtrlPressed || AppLock.locked.value) return false
     val k = e.key
     val ui = com.netino.desktop.ui.Ui
+    // Not over the introduction, and never a second sheet over an open one
+    if (!Repository.settings.value.introDone || ui.finderOpen.value || ui.addOpen.value || ui.paletteOpen.value || ui.eraseAsk.value) return false
     when (k) {
         androidx.compose.ui.input.key.Key.K -> ui.paletteOpen.value = true
         androidx.compose.ui.input.key.Key.N -> ui.addOpen.value = true

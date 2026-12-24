@@ -11,12 +11,15 @@ import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.rememberScrollbarAdapter
 import androidx.compose.foundation.selection.selectable
@@ -46,6 +49,7 @@ import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
@@ -65,9 +69,12 @@ import com.netino.desktop.Controller
 import com.netino.desktop.L
 import com.netino.desktop.Platform
 import com.netino.desktop.Prefs
+import com.netino.desktop.Problems
 import com.netino.desktop.SystemProxy
+import com.netino.desktop.Traffic
 import com.netino.desktop.Updater
 import com.netino.desktop.Win
+import com.netino.desktop.ui.NIcons
 import com.netino.vpn.core.GeoFiles
 import com.netino.vpn.core.Warp
 import com.netino.vpn.core.XrayCore
@@ -132,12 +139,21 @@ fun SettingsScreen(onMessage: (String) -> Unit) {
     val query by Ui.settingsQuery.collectAsState()
     val focus by Ui.settingsFocus.collectAsState()
     val cat = SETTINGS_CATS.firstOrNull { it.id == page }
+    BoxWithConstraints(Modifier.fillMaxSize(), contentAlignment = Alignment.TopCenter) {
+        if (maxWidth >= TWO_PANES) WideSettings(cat, query, focus, onMessage)
+        else Box(Modifier.widthIn(max = PAGE_MAX)) { NarrowSettings(cat, page, query, focus, onMessage) }
+    }
+}
+
+/** The phone's way: the list of pages, and each page in its place. */
+@Composable
+private fun NarrowSettings(cat: SettingsCat?, page: String, query: String, focus: SettingEntry?, onMessage: (String) -> Unit) {
     val cards = settingCards(onMessage)
     val searching = cat == null && query.isNotBlank()
     // Each page, and each search, starts at its top; the main page keeps its place
     val main = rememberScrollState()
     val inner = key(page, query) { rememberScrollState() }
-    CompositionLocalProvider(LocalSearchFocus provides focus?.let { f -> remember(f) { SearchFocus(f.title, f.card) { Ui.settingsFocus.value = null } } }) {
+    WithSearchFocus(focus) {
         Column(Modifier.fillMaxSize()) {
             if (cat == null) Column(Modifier.padding(start = 16.dp, end = 16.dp, top = 16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 PageTitle(L.t("تنظیمات", "Settings"), Modifier.padding(top = 4.dp))
@@ -168,6 +184,64 @@ fun SettingsScreen(onMessage: (String) -> Unit) {
                     }
                 }
                 PageBar(rememberScrollbarAdapter(scroll))
+            }
+        }
+    }
+}
+
+@Composable
+private fun WithSearchFocus(focus: SettingEntry?, content: @Composable () -> Unit) =
+    CompositionLocalProvider(LocalSearchFocus provides focus?.let { f -> remember(f) { SearchFocus(f.title, f.card) { Ui.settingsFocus.value = null } } }, content = content)
+
+/** A wide window: the list of pages stays at the side, and the one picked (or what a search finds) is beside it. */
+@Composable
+private fun WideSettings(picked: SettingsCat?, query: String, focus: SettingEntry?, onMessage: (String) -> Unit) {
+    val searching = picked == null && query.isNotBlank()
+    val cat = picked ?: SETTINGS_CATS.first()
+    val cards = settingCards(onMessage)
+    val left = rememberScrollState()
+    val right = key(cat.id, searching, query) { rememberScrollState() }
+    WithSearchFocus(focus) {
+        Row(Modifier.widthIn(max = PAGE_WIDE).fillMaxSize()) {
+            Column(Modifier.width(360.dp).fillMaxHeight()) {
+                Column(Modifier.padding(start = 16.dp, end = 12.dp, top = 16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    PageTitle(L.t("تنظیمات", "Settings"), Modifier.padding(top = 4.dp))
+                    SettingsSearchField(query) { Ui.settingsCat.value = ""; Ui.settingsQuery.value = it }
+                }
+                Box(Modifier.weight(1f)) {
+                    Column(Modifier.fillMaxSize().verticalScroll(left).padding(start = 16.dp, end = 12.dp, top = 12.dp, bottom = 24.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                        Surface(shape = RoundedCornerShape(24.dp), color = MaterialTheme.colorScheme.surfaceContainer) {
+                            Column(Modifier.padding(vertical = 4.dp)) {
+                                SETTINGS_CATS.filter { it.parent == null }.forEach { c ->
+                                    Box(if (!searching && (c.id == cat.id || c.id == cat.parent)) Modifier.background(MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.7f)) else Modifier) {
+                                        CategoryRow(c) { Ui.settingsQuery.value = ""; Ui.openSettings(c.id) }
+                                    }
+                                }
+                            }
+                        }
+                        cards.filter { it.cat == MAIN }.forEach { c -> Box(Modifier.cardTarget(c.id)) { c.content() } }
+                    }
+                    PageBar(rememberScrollbarAdapter(left))
+                }
+            }
+            Box(Modifier.weight(1f).fillMaxHeight(), contentAlignment = Alignment.TopCenter) {
+                Column(Modifier.widthIn(max = 760.dp).fillMaxSize()) {
+                    Row(Modifier.fillMaxWidth().heightIn(min = 64.dp).padding(start = 12.dp, end = 16.dp, top = 12.dp), verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                        // A page inside a page, or one reached from a search, has somewhere to go back to
+                        if (!searching && (cat.parent != null || (picked != null && query.isNotBlank()))) TipButton(NIcons.ArrowBack, L.t("بازگشت", "Back"), { Ui.settingsBack() })
+                        Text(if (searching) L.t("نتیجه‌های جستجو", "Search results") else cat.title(), style = MaterialTheme.typography.headlineSmall.copy(fontSize = 22.sp),
+                            fontWeight = FontWeight.SemiBold, modifier = Modifier.semantics { heading() })
+                    }
+                    if (!searching && cat.id == "log") LogScreen(onMessage)
+                    else Box(Modifier.weight(1f)) {
+                        Column(Modifier.fillMaxSize().verticalScroll(right).padding(start = 12.dp, end = 16.dp, top = 4.dp, bottom = 32.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                            if (searching) SettingsResults(query)
+                            else cards.filter { it.cat == cat.id }.forEach { c -> Box(Modifier.cardTarget(c.id)) { c.content() } }
+                        }
+                        PageBar(rememberScrollbarAdapter(right))
+                    }
+                }
             }
         }
     }
@@ -482,7 +556,7 @@ private fun GeoRows(onMessage: (String) -> Unit) {
             scope.launch {
                 GeoFiles.update { f -> progress = f }
                     .onSuccess { Repository.updateSettings { it.copy(geoUpdatedAt = System.currentTimeMillis()) }; onMessage(L.t("فهرست‌ها به‌روز شد", "Lists updated")) }
-                    .onFailure { onMessage(L.t("دانلود نشد: ${it.message}", "Download failed: ${it.message}")) }
+                    .onFailure { onMessage(L.t("دانلود نشد: ${Problems.text(it)}", "Download failed: ${Problems.text(it)}")) }
                 progress = null
             }
         }) { Text(L.t("دانلود / به‌روزرسانی", "Download / update")) }

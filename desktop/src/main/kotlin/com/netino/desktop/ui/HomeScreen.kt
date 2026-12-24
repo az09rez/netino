@@ -22,6 +22,7 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.LazyListScope
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.rememberScrollbarAdapter
@@ -46,6 +47,7 @@ import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -75,6 +77,7 @@ import com.netino.desktop.Prefs
 import com.netino.desktop.SearchProgress
 import com.netino.desktop.Traffic
 import com.netino.desktop.Updater
+import com.netino.desktop.ui.NIcons
 import com.netino.vpn.core.NationalNet
 import com.netino.vpn.core.SpeedProbe
 import com.netino.vpn.data.Repository
@@ -83,13 +86,18 @@ import com.netino.vpn.data.ServerGroup
 import com.netino.vpn.data.Subscription
 import com.netino.vpn.data.firewall
 import com.netino.vpn.service.XrayVpnService
+import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.drop
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.update
+import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
-import kotlinx.coroutines.withContext
 
 /**
  * Home (docs/design/canvas/A-Home.dc.html): banners, the connect button with its status, live traffic, the current
@@ -163,94 +171,113 @@ fun HomeScreen(
     // Open / closed only for home: a category closed on the servers tab still shows its servers here
     var closed by remember { mutableStateOf(emptySet<String>()) }
 
-    Column(Modifier.fillMaxSize()) {
-        HomeHeader(onMessage)
-        val list = rememberLazyListState()
-        Box(Modifier.weight(1f)) {
-            LazyColumn(
-                Modifier.fillMaxSize(), state = list,
-                contentPadding = PaddingValues(start = 16.dp, end = 16.dp, bottom = 16.dp),
-                verticalArrangement = Arrangement.spacedBy(10.dp),
-            ) {
-                item(key = "banners") {
-                    Column {
-                        Banner(idle && netState == NationalNet.State.NATIONAL && !killed, BannerKind.WARN, NIcons.PublicOff,
-                            L.t("فقط سایت‌های ایرانی جواب می‌دهند: اینترنت ملی", "Only Iranian sites answer: national internet"), L.t("اتصال", "Connect"), onNational)
-                        Banner(killed, BannerKind.BAD, NIcons.GppMaybe,
-                            if (stuck) L.t("قطع امن اینترنت را بسته نگه داشته و بدون دسترسی ادمین باز نمی‌شود.", "The kill switch is blocking the internet and needs administrator rights to release.")
-                            else L.t("قطع امن روشن است: تا وصل شدن دوباره یا زدن «باز کردن»، اینترنت بسته است.", "Kill switch on: the internet is blocked until it reconnects or you release it."),
-                            if (stuck) L.t("اجرا به‌عنوان ادمین", "Run as administrator") else L.t("باز کردن", "Release")) {
-                            if (stuck) Controller.restartToRelease() else Controller.disconnect()
-                        }
-                        ReconnectBanner()
-                    }
+    // The page's three parts: the button and the connection; the servers; what is about the server in use
+    fun LazyListScope.status() {
+        item(key = "banners") {
+            Column {
+                Banner(idle && netState == NationalNet.State.NATIONAL && !killed, BannerKind.WARN, NIcons.PublicOff,
+                    L.t("فقط سایت‌های ایرانی جواب می‌دهند: اینترنت ملی", "Only Iranian sites answer: national internet"), L.t("اتصال", "Connect"), onNational)
+                Banner(killed, BannerKind.BAD, NIcons.GppMaybe,
+                    if (stuck) L.t("قطع امن اینترنت را بسته نگه داشته و بدون دسترسی ادمین باز نمی‌شود.", "The kill switch is blocking the internet and needs administrator rights to release.")
+                    else L.t("قطع امن روشن است: تا وصل شدن دوباره یا زدن «باز کردن»، اینترنت بسته است.", "Kill switch on: the internet is blocked until it reconnects or you release it."),
+                    if (stuck) L.t("اجرا به‌عنوان ادمین", "Run as administrator") else L.t("باز کردن", "Release")) {
+                    if (stuck) Controller.restartToRelease() else Controller.disconnect()
                 }
-
-                item(key = "hero") {
-                    // WARP needs no servers: from off it works on an empty list too
-                    val warpOn = actionsOn || (empty && idle && search == null && reconnect == null)
-                    Hero(look, state, search, size, empty, killed, actionsOn, warpOn, errorFirst = state is ConnState.Error,
-                        onToggle = onToggle, onFastest = onFastest, onWarp = onWarp)
-                }
-
-                if (state is ConnState.Connected) {
-                    item(key = "traffic") { TrafficCard(traffic) }
-                    item(key = "exit") { ExitCard() }
-                }
-
-                search?.let { s -> item(key = "search") { SearchCard(s) } }
-
-                if (empty) item(key = "empty") { EmptyCards({ Ui.addOpen.value = true }, onWarp) { Ui.guideOpen.value = true } }
-                else {
-                    // Categories: the one picked is also where "fastest" searches
-                    item(key = "scopes") { ScopeChips(scopes, settings.fastestScope) }
-                    for (sec in sections) {
-                        val open = sec.key !in closed
-                        item(key = "h_${sec.key}") {
-                            HomeSectionHeader(sec.title, sec.servers.size, open, sec.servers.any { it.id == connectedId },
-                                Modifier) { closed = if (sec.key in closed) closed - sec.key else closed + sec.key }
-                        }
-                        if (open) items(sec.servers, key = { "${sec.key}/${it.id}" }) { s ->
-                            val starred = s.id in settings.favorites
-                            ServerItem(
-                                s, selected = s.id == selected?.id, connected = s.id == connectedId, onClick = { onPick(s) },
-                                container = MaterialTheme.colorScheme.surfaceContainer,
-                                subtitle = protocolLine(s),
-                                modifier = Modifier,
-                                trailing = { StarButton(s, starred) },
-                            )
-                        }
-                    }
-
-                    // Last: the server in use (or chosen), and when off the last one that worked
-                    item(key = "current") {
-                        val connected = state as? ConnState.Connected
-                        val auto = (connected?.pool ?: 1) > 1
-                        val current = connected?.server ?: selected
-                        if (current != null) ServerCard(
-                            caption = if (auto) L.t("حالت خودکار • %1\$s سرور", "Auto mode • %1\$s servers").format(localDigits("${connected!!.pool}")) else L.t("سرور فعلی", "Current server"),
-                            name = if (auto) scopeLabel(settings.fastestScope) else current.name,
-                            avatar = { if (auto) IconAvatar(NIcons.AutoMode) else ServerAvatar(current.protocol) },
-                            pill = { if (state is ConnState.Error) LatencyPill(-2) else PingPill(servers.firstOrNull { it.id == current.id } ?: current) },
-                            onClick = { picker = true },
-                        )
-                    }
-                    if (state is ConnState.Disconnected && search == null) {
-                        item(key = "last") {
-                            val last = remember(servers) { lastSuccessful(servers) }
-                            last?.let { (server, time) -> LastConnectionCard(server, time) { onPick(server) } }
-                        }
-                    }
-                    if (state is ConnState.Connected) item(key = "speed") { HomeSpeedTest() }
-                    if (actionsOn) item(key = "emergency") {
-                        TextButton(onClick = { emergencyOpen = true }, modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp)) {
-                            Text(L.t("هیچ‌کدام وصل نمی‌شود؟ همهٔ راه‌ها را امتحان کن", "Nothing connects? Try every way"), style = MaterialTheme.typography.bodyMedium.copy(textDecoration = TextDecoration.Underline),
-                                textAlign = TextAlign.Center)
-                        }
-                    }
-                }
+                ReconnectBanner()
             }
-            PageBar(rememberScrollbarAdapter(list))
+        }
+
+        item(key = "hero") {
+            // WARP needs no servers: from off it works on an empty list too
+            val warpOn = actionsOn || (empty && idle && search == null && reconnect == null)
+            Hero(look, state, search, size, empty, killed, actionsOn, warpOn, errorFirst = state is ConnState.Error,
+                onToggle = onToggle, onFastest = onFastest, onWarp = onWarp)
+        }
+
+        if (state is ConnState.Connected) {
+            item(key = "traffic") { TrafficCard(traffic) }
+            item(key = "exit") { ExitCard() }
+        }
+
+        search?.let { s -> item(key = "search") { SearchCard(s) } }
+        if (empty) item(key = "empty") { EmptyCards({ Ui.addOpen.value = true }, onWarp) { Ui.guideOpen.value = true } }
+    }
+    fun LazyListScope.serverList() {
+        // Categories: the one picked is also where "fastest" searches
+        item(key = "scopes") { ScopeChips(scopes, settings.fastestScope) }
+        for (sec in sections) {
+            val open = sec.key !in closed
+            item(key = "h_${sec.key}") {
+                HomeSectionHeader(sec.title, sec.servers.size, open, sec.servers.any { it.id == connectedId },
+                    Modifier) { closed = if (sec.key in closed) closed - sec.key else closed + sec.key }
+            }
+            if (open) items(sec.servers, key = { "${sec.key}/${it.id}" }) { s ->
+                val starred = s.id in settings.favorites
+                ServerItem(
+                    s, selected = s.id == selected?.id, connected = s.id == connectedId, onClick = { onPick(s) },
+                    container = MaterialTheme.colorScheme.surfaceContainer,
+                    subtitle = protocolLine(s),
+                    modifier = Modifier,
+                    trailing = { StarButton(s, starred) },
+                )
+            }
+        }
+    }
+    fun LazyListScope.current() {
+        // Last: the server in use (or chosen), and when off the last one that worked
+        item(key = "current") {
+            val connected = state as? ConnState.Connected
+            val auto = (connected?.pool ?: 1) > 1
+            val current = connected?.server ?: selected
+            if (current != null) ServerCard(
+                caption = if (auto) L.t("حالت خودکار • %1\$s سرور", "Auto mode • %1\$s servers").format(localDigits("${connected!!.pool}")) else L.t("سرور فعلی", "Current server"),
+                name = if (auto) scopeLabel(settings.fastestScope) else current.name,
+                avatar = { if (auto) IconAvatar(NIcons.AutoMode) else ServerAvatar(current.protocol) },
+                pill = { if (state is ConnState.Error) LatencyPill(-2) else PingPill(servers.firstOrNull { it.id == current.id } ?: current) },
+                onClick = { picker = true },
+            )
+        }
+        if (state is ConnState.Disconnected && search == null) {
+            item(key = "last") {
+                val last = remember(servers) { lastSuccessful(servers) }
+                last?.let { (server, time) -> LastConnectionCard(server, time) { onPick(server) } }
+            }
+        }
+        if (state is ConnState.Connected) item(key = "speed") { HomeSpeedTest() }
+        if (actionsOn) item(key = "emergency") {
+            TextButton(onClick = { emergencyOpen = true }, modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp)) {
+                Text(L.t("هیچ‌کدام وصل نمی‌شود؟ همهٔ راه‌ها را امتحان کن", "Nothing connects? Try every way"), style = MaterialTheme.typography.bodyMedium.copy(textDecoration = TextDecoration.Underline),
+                    textAlign = TextAlign.Center)
+            }
+        }
+    }
+
+    val list = rememberLazyListState()
+    val beside = rememberLazyListState()
+    val space = Arrangement.spacedBy(10.dp)
+    if (maxWidth >= TWO_PANES && !empty) Panes(startWeight = 0.9f, start = {
+        Column {
+            HomeHeader(onMessage)
+            Box(Modifier.weight(1f)) {
+                LazyColumn(Modifier.fillMaxSize(), state = list, verticalArrangement = space, contentPadding = PaddingValues(start = 20.dp, end = 12.dp, bottom = 20.dp)) {
+                    status(); current()
+                }
+                PageBar(rememberScrollbarAdapter(list))
+            }
+        }
+    }, end = {
+        LazyColumn(Modifier.fillMaxSize(), state = beside, verticalArrangement = space, contentPadding = PaddingValues(start = 12.dp, end = 20.dp, top = 14.dp, bottom = 20.dp)) { serverList() }
+        PageBar(rememberScrollbarAdapter(beside))
+    }) else PageColumn {
+        Column {
+            HomeHeader(onMessage)
+            Box(Modifier.weight(1f)) {
+                LazyColumn(Modifier.fillMaxSize(), state = list, verticalArrangement = space, contentPadding = PaddingValues(start = 16.dp, end = 16.dp, bottom = 16.dp)) {
+                    status()
+                    if (!empty) { serverList(); current() }
+                }
+                PageBar(rememberScrollbarAdapter(list))
+            }
         }
     }
 
@@ -292,16 +319,13 @@ private fun lastSuccessful(servers: List<Server>): Pair<Server, Long>? {
 private fun HomeHeader(onMessage: (String) -> Unit) {
     Row(Modifier.fillMaxWidth().heightIn(min = 56.dp).padding(start = 16.dp, end = 8.dp, top = 8.dp, bottom = 4.dp),
         verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-        Image(painterResource("netino.png"), null, Modifier.size(36.dp))
-        Text(L.t("نتینو", "Netino"), style = MaterialTheme.typography.titleLarge)
+        // The side menu and the rail already carry the logo
+        if (LocalNavKind.current == NavKind.BAR) Image(painterResource("netino.png"), null, Modifier.size(36.dp))
+        Text(if (LocalNavKind.current == NavKind.MENU) L.t("خانه", "Home") else L.t("نتینو", "Netino"), style = MaterialTheme.typography.titleLarge)
         UpdateBadge(onMessage)
         Spacer(Modifier.weight(1f))
-        IconButton(onClick = { Ui.finderOpen.value = true }, modifier = Modifier.size(48.dp)) {
-            Icon(NIcons.Search, L.t("سرور یاب", "Server finder"), tint = MaterialTheme.colorScheme.onSurfaceVariant)
-        }
-        IconButton(onClick = { Ui.guideOpen.value = true }, modifier = Modifier.size(48.dp)) {
-            Icon(NIcons.HelpOutline, L.t("راهنما", "Guide"), tint = MaterialTheme.colorScheme.onSurfaceVariant)
-        }
+        TipButton(NIcons.Search, L.t("سرور یاب", "Server finder"), { Ui.finderOpen.value = true })
+        TipButton(NIcons.HelpOutline, L.t("راهنما", "Guide"), { Ui.guideOpen.value = true })
     }
 }
 
@@ -317,16 +341,18 @@ private fun Hero(
     actionsOn: Boolean, warpOn: Boolean, errorFirst: Boolean, onToggle: () -> Unit, onFastest: () -> Unit, onWarp: () -> Unit,
 ) {
     val st = MaterialTheme.status
+    val silent by Controller.silent.collectAsState()
     val title = when {
         empty -> L.t("هنوز سروری ندارید", "No servers yet")
         look == ConnectLook.SEARCHING -> L.t("در حال جست‌وجو…", "Searching…")
         look == ConnectLook.CONNECTING -> L.t("در حال اتصال…", "Connecting…")
+        look == ConnectLook.CONNECTED && silent -> L.t("متصل است، ولی سرور جواب نمی‌دهد", "Connected, but the server isn't answering")
         look == ConnectLook.CONNECTED -> L.t("متصل و امن", "Protected")
         look == ConnectLook.ERROR -> L.t("اتصال برقرار نشد", "Connection failed")
         else -> L.t("متصل نیست", "Not connected")
     }
     val titleColor = when (look) {
-        ConnectLook.CONNECTED -> st.goodText
+        ConnectLook.CONNECTED -> if (silent) st.warnText else st.goodText
         ConnectLook.CONNECTING, ConnectLook.SEARCHING -> st.warnText
         ConnectLook.ERROR -> MaterialTheme.colorScheme.error
         ConnectLook.OFF -> MaterialTheme.colorScheme.onSurface
@@ -408,7 +434,7 @@ internal fun formatBits(bytesPerSec: Long): String {
 private fun TrafficCard(traffic: Traffic) {
     val history by Controller.history.collectAsState()
     val motion = LocalMotion.current
-    var open by remember { mutableStateOf(false) }
+    var open by rememberSaveable { mutableStateOf(false) }
     Surface(onClick = { open = !open }, shape = MaterialTheme.shapes.large, color = MaterialTheme.colorScheme.surfaceContainer,
         modifier = Modifier.fillMaxWidth().animateContentSize(motion.spec(Motion.Medium))) {
         Column {
@@ -444,37 +470,55 @@ private fun TrafficValue(icon: ImageVector, tint: Color, label: String, value: S
 
 private data class SpeedResult(val ms: Long, val downKbps: Long, val upKbps: Long)
 
+/** The speed test goes on, and its result stays, while its card is scrolled out of sight or another section is open. */
+private object HomeSpeed {
+    val open = mutableStateOf(false)
+    val running = mutableStateOf(false)
+    val result = mutableStateOf<SpeedResult?>(null)
+    private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
+    private var job: Job? = null
+
+    init {
+        // Another server or no connection: the old numbers say nothing about it
+        scope.launch {
+            Controller.state.map { (it as? ConnState.Connected)?.since }.distinctUntilChanged().drop(1).collect {
+                job?.cancel(); running.value = false; result.value = null
+            }
+        }
+    }
+
+    fun run() {
+        if (running.value) return
+        val ep = XrayVpnService.probe ?: return
+        running.value = true
+        job = scope.launch(Dispatchers.IO) {
+            val ms = SpeedProbe.delay(ep.port, ep.user, ep.pass, Repository.settings.value.testUrl, tries = 3)
+            val down = SpeedProbe.run(ep.port, ep.user, ep.pass, timeoutMs = 10_000).kbps
+            val up = SpeedProbe.upload(ep.port, ep.user, ep.pass).kbps
+            if (!isActive) return@launch   // the connection it measured is gone
+            result.value = SpeedResult(ms, down, up)
+            running.value = false
+        }
+    }
+}
+
 /** Speed test through the running connection; collapsed by default (its header shows the last download speed). */
 @Composable
 private fun HomeSpeedTest() {
     val motion = LocalMotion.current
-    val scope = rememberCoroutineScope()
-    var open by remember { mutableStateOf(false) }
-    var running by remember { mutableStateOf(false) }
-    var result by remember { mutableStateOf<SpeedResult?>(null) }
+    var open by HomeSpeed.open
+    val running by HomeSpeed.running
+    val result by HomeSpeed.result
     fun mbps(kbps: Long) = "%.1f Mbps".format(java.util.Locale.US, kbps * 8 / 1000.0)
-    fun run() {
-        val ep = XrayVpnService.probe ?: return
-        running = true
-        scope.launch {
-            result = withContext(Dispatchers.IO) {
-                val ms = SpeedProbe.delay(ep.port, ep.user, ep.pass, Repository.settings.value.testUrl, tries = 3)
-                val d = SpeedProbe.run(ep.port, ep.user, ep.pass, timeoutMs = 10_000)
-                val u = SpeedProbe.upload(ep.port, ep.user, ep.pass)
-                SpeedResult(ms, d.kbps, u.kbps)
-            }
-            running = false
-        }
-    }
     Surface(shape = MaterialTheme.shapes.large, color = MaterialTheme.colorScheme.surfaceContainer,
         modifier = Modifier.fillMaxWidth().animateContentSize(motion.spec(Motion.Medium))) {
         Column {
-            Surface(onClick = { open = !open; if (open && result == null && !running) run() }, color = Color.Transparent) {
+            Surface(onClick = { open = !open; if (open && result == null) HomeSpeed.run() }, color = Color.Transparent) {
                 Row(Modifier.heightIn(min = 56.dp).padding(horizontal = 16.dp, vertical = 8.dp), verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     Icon(NIcons.Speed, null, tint = MaterialTheme.colorScheme.primary)
                     Text(L.t("تست سرعت", "Speed test"), style = MaterialTheme.typography.bodyLarge, fontWeight = FontWeight.SemiBold, modifier = Modifier.weight(1f))
-                    result?.let { Text("↓ " + localDigits(mbps(it.downKbps)), style = MaterialTheme.typography.bodyMedium.copy(fontSize = 14.sp),
+                    result?.takeIf { it.downKbps > 0 }?.let { Text("↓ " + localDigits(mbps(it.downKbps)), style = MaterialTheme.typography.bodyMedium.copy(fontSize = 14.sp),
                         color = MaterialTheme.colorScheme.onSurfaceVariant) }
                     Icon(if (open) NIcons.ExpandLess else NIcons.ExpandMore, null, tint = MaterialTheme.colorScheme.onSurfaceVariant)
                 }
@@ -484,9 +528,11 @@ private fun HomeSpeedTest() {
                 val r = result
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     SmallTile(L.t("تأخیر", "Latency"), r?.let { if (it.ms > 0) localDigits("${it.ms}") + "ms" else "—" } ?: "…", Modifier.weight(1f))
-                    SmallTile(L.t("دانلود", "Download"), r?.let { localDigits(mbps(it.downKbps)) } ?: "…", Modifier.weight(1f))
-                    SmallTile(L.t("آپلود", "Upload"), r?.let { localDigits(mbps(it.upKbps)) } ?: "…", Modifier.weight(1f))
+                    SmallTile(L.t("دانلود", "Download"), r?.let { if (it.downKbps > 0) localDigits(mbps(it.downKbps)) else "—" } ?: "…", Modifier.weight(1f))
+                    SmallTile(L.t("آپلود", "Upload"), r?.let { if (it.upKbps > 0) localDigits(mbps(it.upKbps)) else "—" } ?: "…", Modifier.weight(1f))
                 }
+                if (!running && r != null && r.ms <= 0 && r.downKbps <= 0) Text(L.t("سرور جواب نداد؛ سرور دیگری را امتحان کنید", "The server didn't answer; try another one"),
+                    style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.error)
                 Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp, Alignment.End)) {
                     if (r != null) TextButton(onClick = {
                         val text = "Netino speed test\nPing: ${if (r.ms > 0) "${r.ms} ms" else "-"}   Download: ${mbps(r.downKbps)}   Upload: ${mbps(r.upKbps)}"
@@ -494,7 +540,7 @@ private fun HomeSpeedTest() {
                     }) {
                         Icon(NIcons.ContentCopy, null, Modifier.size(18.dp)); Spacer(Modifier.width(4.dp)); Text(L.t("کپی نتیجه", "Copy result"))
                     }
-                    FilledTonalButton(onClick = ::run, enabled = !running) { Text(L.t("تست دوباره", "Test again")) }
+                    FilledTonalButton(onClick = HomeSpeed::run, enabled = !running) { Text(L.t("تست دوباره", "Test again")) }
                 }
             }
         }
@@ -541,7 +587,7 @@ private fun LastConnectionCard(server: Server, time: Long, onReconnect: () -> Un
             Icon(NIcons.History, null, tint = MaterialTheme.colorScheme.onSurfaceVariant)
             Column(Modifier.weight(1f)) {
                 Text(L.t("آخرین اتصال موفق · %1\$s", "Last successful · %1\$s").format(ago), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                Text(server.name, style = MaterialTheme.typography.bodyMedium, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                NameText(server.name, style = MaterialTheme.typography.bodyMedium, fontWeight = FontWeight.SemiBold)
             }
             FilledTonalButton(onClick = onReconnect, modifier = Modifier.heightIn(min = 40.dp), contentPadding = PaddingValues(horizontal = 14.dp)) {
                 Text(L.t("اتصال دوباره", "Reconnect"))

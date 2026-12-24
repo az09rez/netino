@@ -69,6 +69,8 @@ import kotlinx.coroutines.withContext
 /** Imports links / JSON / WireGuard text and tells the user how many servers were added. */
 private fun importConfigText(text: String, onMessage: (String) -> Unit): Int {
     val n = Repository.addServers(LinkParser.parseMany(text))
+    // Shown at once, also when "My servers" was closed
+    if (n > 0 && "manual" in Repository.settings.value.collapsed) Repository.toggleCollapsed("manual")
     onMessage(if (n > 0) L.t("%1\$s سرور اضافه شد", "%1\$s servers added").format(localDigits("$n")) else L.t("کانفیگ معتبری پیدا نشد", "No valid config found"))
     return n
 }
@@ -81,6 +83,7 @@ private fun importConfigText(text: String, onMessage: (String) -> Unit): Int {
 fun smartImport(text: String, onMessage: (String) -> Unit): Boolean {
     val lines = text.trim().lines().map { it.trim() }.filter { it.isNotEmpty() }
     if (clipKind(text)?.first != ClipKind.SUBSCRIPTION) return importConfigText(text, onMessage) > 0
+    onMessage(L.t("در حال دریافت اشتراک…", "Getting the subscription…"))
     importScope.launch {
         var servers = 0
         var ok = 0

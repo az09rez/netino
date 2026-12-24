@@ -55,7 +55,7 @@ object Updater {
     private fun <T> anyRoute(block: (OkHttpClient) -> T): T {
         var last: Throwable? = null
         for (c in clients()) try { return block(c) } catch (e: Exception) { last = e }
-        throw last ?: IllegalStateException("no route")
+        throw last ?: IllegalStateException(L.t("راهی به اینترنت نیست", "No way to the internet"))
     }
 
     /** At most every 6 hours unless [force]; a development build ("0") never updates itself. */
@@ -72,7 +72,7 @@ object Updater {
             Store.write("update_checked", System.currentTimeMillis().toString())
             channel.pick(body, version, portable, Repository.settings.value.betaUpdates)
         }.onSuccess { r -> _state.value = if (r != null) State.Available(r) else if (force) State.UpToDate else _state.value }
-            .onFailure { if (force) _state.value = State.Failed(it.message ?: it.javaClass.simpleName) }
+            .onFailure { if (force) _state.value = State.Failed(Problems.text(it)) }
     }
 
     /** Downloads and verifies the file; then [install] runs it. */
@@ -105,7 +105,7 @@ object Updater {
                 }
             }
             // Linux (a new channel) never installs a file it couldn't check; Windows keeps its older behaviour
-            if (release.sumsUrl == null && channel.strict) { out.delete(); error("no checksums in the release") }
+            if (release.sumsUrl == null && channel.strict) { out.delete(); error(L.t("این نسخه فهرست بررسی سلامت ندارد", "This release has no checksum for the file")) }
             release.sumsUrl?.let { url ->
                 val sums = anyRoute { c -> c.newCall(Request.Builder().url(url).build()).execute().use { it.body!!.string() } }
                 // The sums list the files as CI named them; the release has the same names
@@ -115,12 +115,12 @@ object Updater {
                     out.inputStream().use { s -> val b = ByteArray(64 * 1024); while (true) { val n = s.read(b); if (n < 0) break; md.update(b, 0, n) } }
                     md.digest().joinToString("") { "%02x".format(it) }
                 }
-                if (expected == null && channel.strict) { out.delete(); error("${release.name} is not in the checksums") }
-                if (expected != null && !expected.equals(actual, true)) { out.delete(); error("checksum mismatch") }
+                if (expected == null && channel.strict) { out.delete(); error(L.t("این نسخه فهرست بررسی سلامت ندارد", "This release has no checksum for the file")) }
+                if (expected != null && !expected.equals(actual, true)) { out.delete(); error(L.t("فایل دریافت‌شده سالم نیست؛ دوباره امتحان کنید", "The downloaded file is damaged; try again")) }
             }
             out
         }.onSuccess { _state.value = State.Ready(release, it) }
-            .onFailure { _state.value = State.Failed(it.message ?: it.javaClass.simpleName) }
+            .onFailure { _state.value = State.Failed(Problems.text(it)) }
     }
 
     /**

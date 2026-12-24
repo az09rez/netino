@@ -44,6 +44,8 @@ import com.netino.desktop.Controller
 import com.netino.desktop.L
 import com.netino.desktop.Platform
 import com.netino.desktop.Prefs
+import com.netino.desktop.Problems
+import com.netino.desktop.ui.NIcons
 import com.netino.vpn.core.CleanIpScanner
 import com.netino.vpn.core.NetinoApi
 import com.netino.vpn.core.Warp
@@ -266,7 +268,7 @@ internal fun Backup(onMessage: (String) -> Unit) {
             }
             files = listBackups(dir)
             onMessage(r.fold({ L.t("پشتیبان ذخیره شد: ${it.name}", "Backup saved: ${it.name}") },
-                { L.t("ذخیره نشد: ${it.message}", "Couldn't save: ${it.message}") }))
+                { L.t("ذخیره نشد: ${Problems.text(it)}", "Couldn't save: ${Problems.text(it)}") }))
         }
     }
 
