@@ -27,6 +27,13 @@ class SettingsSearchTest {
         assertEquals(emptyList(), (SETTINGS_CATS.map { it.id } + MAIN).filter { c -> cards.none { it.cat == c } })
     }
 
+    /** The palette (Ctrl+K) lists every setting too, also the rows of the main settings page, which have no page of their own. */
+    @Test fun paletteListsEverySetting() {
+        assertEquals(SETTINGS_INDEX.filter { it.shown() }.map { it.title }, settingItems().map { it.label })
+        val keys = (paletteItems {} + settingItems()).map { it.label + it.where }
+        assertEquals(keys.toSet().size, keys.size, "the list's keys are unique")
+    }
+
     /** What people type for the things they ask about finds them, in both languages. */
     @Test fun findsWhatPeopleType() {
         fun found(q: String) = SETTINGS_INDEX.filter { matches(q, it.keys) }.map { it.card }

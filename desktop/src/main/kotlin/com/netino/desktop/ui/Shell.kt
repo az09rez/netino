@@ -17,6 +17,7 @@ import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.itemsIndexed
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
@@ -178,10 +179,10 @@ internal fun Kbd(keys: String) {
 
 // ---------------------------------------------------------------- search everywhere
 
-private class PaletteItem(val icon: ImageVector, val label: String, val where: String, val keys: String, val shortcut: String? = null, val run: () -> Unit)
+internal class PaletteItem(val icon: ImageVector, val label: String, val where: String, val keys: String, val shortcut: String? = null, val run: () -> Unit)
 
 /** Every action, page and setting, found by any word in either language; arrows and Enter pick one. */
-private fun paletteItems(onMessage: (String) -> Unit): List<PaletteItem> {
+internal fun paletteItems(onMessage: (String) -> Unit): List<PaletteItem> {
     val action = L.t("کار", "Action")
     val page = L.t("صفحه", "Page")
     val settings = L.t("تنظیمات", "Settings")
@@ -213,9 +214,10 @@ private fun paletteItems(onMessage: (String) -> Unit): List<PaletteItem> {
 }
 
 /** Every single setting, listed once something is typed: picking one opens its card. */
-private fun settingItems(): List<PaletteItem> = SETTINGS_INDEX.filter { it.shown() }.map { e ->
-    val c = SETTINGS_CATS.first { it.id == e.cat }
-    PaletteItem(c.icon, e.title, L.t("تنظیمات", "Settings") + " · " + c.title(), e.keys) { Ui.openSetting(e) }
+internal fun settingItems(): List<PaletteItem> = SETTINGS_INDEX.filter { it.shown() }.map { e ->
+    val c = SETTINGS_CATS.firstOrNull { it.id == e.cat }   // none: a row on the main settings page itself
+    val settings = L.t("تنظیمات", "Settings")
+    PaletteItem(c?.icon ?: NIcons.Settings, e.title, if (c == null) settings else settings + " · " + c.title(), e.keys) { Ui.openSetting(e) }
 }
 
 @Composable
@@ -227,7 +229,8 @@ private fun CommandPalette(onMessage: (String) -> Unit, onDismiss: () -> Unit) {
     val single = remember { settingItems() }
     val found = (if (query.isBlank()) items else items + single).filter { matches(query, it.label + " " + it.where + " " + it.keys) }
     val focus = remember { FocusRequester() }
-    LaunchedEffect(Unit) { focus.requestFocus() }
+    val list = rememberLazyListState()
+    LaunchedEffect(active) { if (active < found.size) list.animateScrollToItem((active - 2).coerceAtLeast(0)) }
     fun pick(i: Int) { found.getOrNull(i)?.let { onDismiss(); it.run() } }
     AppDialog(
         onDismissRequest = onDismiss,
@@ -247,9 +250,10 @@ private fun CommandPalette(onMessage: (String) -> Unit, onDismiss: () -> Unit) {
                             else -> false
                         }
                     })
+                LaunchedEffect(Unit) { focus.requestFocus() }   // in the dialog's own content: the field is there by now
                 if (found.isEmpty()) Text(L.t("چیزی پیدا نشد", "Nothing found"), style = MaterialTheme.typography.bodyMedium, color = cs.onSurfaceVariant,
                     modifier = Modifier.padding(16.dp))
-                LazyColumn(Modifier.heightIn(max = 400.dp)) {
+                LazyColumn(Modifier.heightIn(max = 400.dp), state = list) {
                     itemsIndexed(found, key = { _, it -> it.label + it.where }) { i, item ->
                         Row(Modifier.fillMaxWidth().clip(RoundedCornerShape(12.dp)).background(if (i == active) cs.surfaceContainerHigh else Color.Transparent)
                             .clickable { pick(i) }.semantics { selected = i == active }.heightIn(min = 52.dp).padding(horizontal = 12.dp),
