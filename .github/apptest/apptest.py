@@ -291,29 +291,6 @@ def _():
     return d(textMatches=r"\d+\.\d+\.\d+\.\d+|[0-9a-f:]{6,}").get_text()[:4] + "…"
 
 
-@step("DNS leak test: apps' DNS goes through the tunnel")
-def _():
-    tap(text=t("tab_settings"))
-    search_for("dns leak", t("dns_leak_test"))
-    tap(text=t("dns_leak_test"))
-    assert d(className="android.widget.EditText").wait_gone(timeout=5), "the privacy page didn't open"
-    if not d(text=t("dns_leak_start")).wait(timeout=5):
-        d.swipe_ext("up", 0.3)
-    tap(text=t("dns_leak_start"))
-    found = re.escape(t("dns_leak_found").split("%")[0])
-    outcomes = {"ok": d(text=t("dns_leak_ok")), "leak": d(textMatches=found + ".*"),
-                "none seen": d(text=t("dns_leak_none_seen")), "no answer": d(text=t("dns_leak_no_answer"))}
-    got = until("a result", lambda: next((k for k, v in outcomes.items() if v.exists), None), 60, 1)
-    shot("dns-leak")
-    # The test service is outside: its silence isn't the app's fault, a leak is
-    assert got != "leak", "DNS servers in Iran answered the tunnel's DNS"
-    d.press("back")
-    if d(className="android.widget.EditText").exists:
-        d.press("back")
-    home()
-    return got
-
-
 @step("notification: download under ↓, upload under ↑")
 def _():
     # Another app downloads through the tunnel: the notification must show it as download
@@ -552,6 +529,35 @@ def _():
         d.press("back")
         return "Netino's list: no share, no delete"
     return "Netino's list didn't load; only 'My servers' checked"
+
+
+@step("DNS leak test: apps' DNS goes through the tunnel")
+def _():
+    open_app()
+    pick("CI one")
+    tap(desc=t("cd_connect"))
+    connected()
+    tap(text=t("tab_settings"))
+    search_for("dns leak", t("dns_leak_test"))
+    tap(text=t("dns_leak_test"))
+    assert d(className="android.widget.EditText").wait_gone(timeout=5), "the privacy page didn't open"
+    if not d(text=t("dns_leak_start")).wait(timeout=5):
+        d.swipe_ext("up", 0.3)
+    tap(text=t("dns_leak_start"))
+    found = re.escape(t("dns_leak_found").split("%")[0])
+    outcomes = {"ok": d(text=t("dns_leak_ok")), "leak": d(textMatches=found + ".*"),
+                "none seen": d(text=t("dns_leak_none_seen")), "no answer": d(text=t("dns_leak_no_answer"))}
+    got = until("a result", lambda: next((k for k, v in outcomes.items() if v.exists), None), 60, 1)
+    shot("dns-leak")
+    # The test service is outside: its silence isn't the app's fault, a leak is
+    assert got != "leak", "DNS servers in Iran answered the tunnel's DNS"
+    d.press("back")
+    if d(className="android.widget.EditText").exists:
+        d.press("back")
+    home()
+    tap(desc=t("cd_disconnect"))
+    off()
+    return got
 
 
 step("settings search, English")(settings_search)
