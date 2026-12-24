@@ -398,7 +398,7 @@ private fun WindowsCard(onMessage: (String) -> Unit) {
                         ModeCard(!tun, L.t("پراکسی سیستم", "System proxy"), L.t("مرورگرها و بیشتر برنامه‌ها. ساده و بدون دسترسی ادمین.",
                                 "Browsers and most programs. Simple, no administrator rights."), admin = false, m) { Controller.setTunnel(false) }
                         ModeCard(tun, L.t("تونل کامل (TUN)", "Full tunnel (TUN)"), L.t("همهٔ برنامه‌ها، حتی بازی‌ها و تلگرام دسکتاپ.",
-                                "Every program, games and desktop apps too."), admin = true, m) { Controller.setTunnel(true) }
+                                "Every program, games and desktop apps too."), admin = !Win.isAdmin, m) { Controller.setTunnel(true) }
                     }
                     if (pair) Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) { cards(Modifier.weight(1f)) }
                     else Column(verticalArrangement = Arrangement.spacedBy(10.dp)) { cards(Modifier.fillMaxWidth()) }

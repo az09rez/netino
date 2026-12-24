@@ -52,6 +52,8 @@ fun main(args: Array<String>) {
     // A notification button: hand its command to the running Netino (or, if none runs, do it after starting)
     val command = args.firstOrNull { it.startsWith("netino://") }
     if (!SingleInstance.acquire(wait = "--restarted" in args, command = command)) return
+    // Windows: always as administrator. After the lock, so that a second start only shows the running Netino
+    if (!Elevation.ensure(args)) kotlin.system.exitProcess(0)
     Repository.init(Store.context)
     XrayCore.init(Store.context)
     Controller.init()
@@ -70,6 +72,7 @@ fun main(args: Array<String>) {
     val failures = if (selfTest) SelfTest.run() else 0
     if (!selfTest && (Prefs.connectOnStart || Prefs.stayConnected || "--connect" in args)) Controller.connectAtStart()
     if (!selfTest) Automation.start()
+    if (!selfTest) CoroutineScope(SupervisorJob() + Dispatchers.IO).launch { Autostart.refresh() }
     // The introduction is for a first start, not for those who have been using Netino (nor over the self-test's pages)
     if (!Repository.settings.value.introDone && (selfTest || Prefs.lastConnection.isNotEmpty())) Repository.updateSettings { it.copy(introDone = true) }
     if (!selfTest) CoroutineScope(SupervisorJob() + Dispatchers.IO).launch { Updater.check() }
