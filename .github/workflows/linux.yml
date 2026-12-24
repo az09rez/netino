@@ -43,6 +43,19 @@ jobs:
       - name: Unit tests
         run: ./gradlew --no-daemon -p desktop test
 
+      # An early warning, not a failure: the apps use a pinned Xray, so a newer one can't break them until it is
+      # chosen. This says beforehand whether it would still take their configs.
+      - name: Configs on the newest Xray
+        run: |
+          curl -sSfL -o xray.zip https://github.com/XTLS/Xray-core/releases/latest/download/Xray-linux-64.zip || exit 0
+          mkdir -p "$RUNNER_TEMP/newest" && unzip -q xray.zip xray -d "$RUNNER_TEMP/newest" && rm xray.zip
+          v=$("$RUNNER_TEMP/newest/xray" version | head -1 | cut -d' ' -f2)
+          if NETINO_TEST_XRAY="$RUNNER_TEMP/newest/xray" ./gradlew --no-daemon -p desktop test --tests '*XrayConfigTest*'; then
+            echo "Xray $v accepts every config the apps build" >> "$GITHUB_STEP_SUMMARY"
+          else
+            echo "::warning title=Newest Xray::Xray $v refuses configs the apps build; fix XrayConfigBuilder before moving to it"
+          fi
+
       - name: Build .deb and portable app
         run: ./gradlew --no-daemon -p desktop packageDeb createDistributable
 
