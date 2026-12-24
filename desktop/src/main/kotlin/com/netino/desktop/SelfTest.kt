@@ -133,7 +133,7 @@ object SelfTest {
         val run = "Software\\Microsoft\\Windows\\CurrentVersion\\Run"
         val hkcu = com.sun.jna.platform.win32.WinReg.HKEY_CURRENT_USER
         try {
-            com.sun.jna.platform.win32.Advapi32Util.registrySetStringValue(hkcu, run, "Netino", "\"${Win.launcher}\" --tray")
+            Autostart.runKeyOn("\"${Win.launcher}\" --tray")
             Autostart.refresh()
             val old = com.sun.jna.platform.win32.Advapi32Util.registryValueExists(hkcu, run, "Netino")
             val task = ProcessBuilder("schtasks.exe", "/query", "/tn", "Netino", "/xml").start().inputStream.readAllBytes().toString(Charsets.ISO_8859_1).replace("\u0000", "")

@@ -254,7 +254,10 @@ private fun restoredWindowState(): androidx.compose.ui.window.WindowState {
         placement = if (v[4] > 0) androidx.compose.ui.window.WindowPlacement.Maximized else androidx.compose.ui.window.WindowPlacement.Floating,
         position = if (onScreen) androidx.compose.ui.window.WindowPosition(v[0].dp, v[1].dp)
             else androidx.compose.ui.window.WindowPosition(androidx.compose.ui.Alignment.Center),
-        size = androidx.compose.ui.unit.DpSize(v[2].dp, v[3].dp),
+        // A smaller screen or a larger display scaling since then: no bigger than what there is
+        size = runCatching { java.awt.GraphicsEnvironment.getLocalGraphicsEnvironment().maximumWindowBounds }.getOrNull().let { room ->
+            androidx.compose.ui.unit.DpSize(minOf(v[2], room?.width?.toFloat() ?: v[2]).dp, minOf(v[3], room?.height?.toFloat() ?: v[3]).dp)
+        },
     )
 }
 

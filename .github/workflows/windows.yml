@@ -47,31 +47,13 @@ jobs:
 
       # The real app on Windows: xray.exe, the proxy setting, the full tunnel (the runner is administrator), DPAPI, every tab
       - name: Self-test
-        env:
-          NETINO_SHOTS: ${{ runner.temp }}/shots
         run: |
-          powershell -Command "Set-DisplayResolution -Width 1920 -Height 1080 -Force" || true
-          # Shows a window's content while it is dragged, as people's own computers do (temporary, with the pictures)
-          powershell -Command "Add-Type -Namespace W -Name U -MemberDefinition '[DllImport(\"user32.dll\")] public static extern bool SystemParametersInfo(uint a, uint b, IntPtr c, uint d);'; [W.U]::SystemParametersInfo(37, 1, [IntPtr]::Zero, 3)" || true
           cd desktop/build/compose/binaries/main/app/Netino
           rm -f "$APPDATA/Netino/selftest.txt"
           timeout 480 ./Netino.exe --selftest || true
           cat "$APPDATA/Netino/selftest.txt"
           if grep -q '^FAIL' "$APPDATA/Netino/selftest.txt"; then exit 1; fi
           grep -q '^PASS window' "$APPDATA/Netino/selftest.txt"
-
-      # Temporary, for looking at the real window from a session that can't download artifacts
-      - name: Pictures
-        if: always() && github.ref != 'refs/heads/main'
-        run: |
-          # Once more at 150% display scaling
-          (cd desktop/build/compose/binaries/main/app/Netino && NETINO_SHOTS="$RUNNER_TEMP/shots/x150" JAVA_TOOL_OPTIONS=-Dsun.java2d.uiScale=1.5 timeout 300 ./Netino.exe --selftest || true)
-          cd "$RUNNER_TEMP/shots"
-          for f in x150/{small,medium,maximised}-home.png x150/{medium,maximised}-settings.png; do mv "$f" "x150-$(basename "$f")"; done
-          for f in *.png; do
-            magick "$f" -quality 82 "${f%.png}.jpg"
-            echo "@@ ${f%.png}"; base64 -w 3000 "${f%.png}.jpg"; echo "@@ end"
-          done
 
       # The installer and the portable app's launcher, when a certificate is set up (the installed copy needs none:
       # SmartScreen only checks downloaded files)

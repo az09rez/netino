@@ -67,6 +67,12 @@ object Autostart {
         if (Win.isAdmin && enabled && (runKey || Store.read(MADE) != stamp())) enabled = true
     }
 
+    /** The key itself is missing on an account where nothing was ever set to start by itself. */
+    internal fun runKeyOn(cmd: String) {
+        Advapi32Util.registryCreateKey(WinReg.HKEY_CURRENT_USER, KEY)
+        Advapi32Util.registrySetStringValue(WinReg.HKEY_CURRENT_USER, KEY, NAME, cmd)
+    }
+
     private val runKey get() = runCatching { Advapi32Util.registryValueExists(WinReg.HKEY_CURRENT_USER, KEY, NAME) }.getOrDefault(false)
 
     var enabled: Boolean
@@ -93,6 +99,6 @@ object Autostart {
             if (!on) return
             val cmd = "\"${Win.launcher}\" --tray"
             if (Win.isAdmin && createTask(Win.launcher!!)) { Store.write(MADE, stamp()); return }
-            Advapi32Util.registrySetStringValue(WinReg.HKEY_CURRENT_USER, KEY, NAME, cmd)
+            runKeyOn(cmd)
         }
 }
