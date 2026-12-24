@@ -11,6 +11,7 @@ import androidx.compose.animation.animateContentSize
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -49,6 +50,7 @@ import androidx.compose.material.icons.outlined.ExpandMore
 import androidx.compose.material.icons.outlined.GppMaybe
 import androidx.compose.material.icons.outlined.History
 import androidx.compose.material.icons.outlined.PublicOff
+import androidx.compose.material.icons.outlined.RocketLaunch
 import androidx.compose.material.icons.outlined.Search
 import androidx.compose.material.icons.outlined.Speed
 import androidx.compose.material.icons.outlined.SystemUpdate
@@ -106,6 +108,7 @@ import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextDecoration
@@ -163,9 +166,8 @@ fun HomeScreen(
     // Size: small screens and large text get a smaller button so the rest stays visible
     val fontScale = LocalDensity.current.fontScale
     val size = when {
-        fontScale >= 1.5f -> ConnectSize.Tiny
-        LocalConfiguration.current.screenHeightDp < 700 || fontScale >= 1.3f -> ConnectSize.Compact
-        else -> ConnectSize.Normal
+        fontScale >= 1.3f || LocalConfiguration.current.screenWidthDp < 360 -> ConnectSize.HomeCompact
+        else -> ConnectSize.Home
     }
 
     val idle = state is VpnState.Disconnected || state is VpnState.Error
@@ -187,51 +189,95 @@ fun HomeScreen(
     // Emergency / national rescue: its own dialog shows the steps
     LaunchedEffect(emergencyStep) { if (emergencyStep > 0) emergencyOpen = true }
 
+    // Fastest and WARP start from off: while connected or busy the big button is what stops it
+    val actionsOn = !empty && search == null && reconnect == null && state !is VpnState.Connected && state !is VpnState.Connecting
+    val subs by Repository.subscriptions.collectAsStateWithLifecycle()
+    val groups by Repository.groups.collectAsStateWithLifecycle()
+    val scopes = scopeOptions(subs, groups)
+    val sections = homeSections(servers, subs, groups, settings.fastestScope, settings.favorites)
+    val connectedId = (state as? VpnState.Connected)?.server?.id
+
     Column(modifier.fillMaxSize().statusBarsPadding()) {
-        HomeHeader(onGuide)
-        Column(
-            Modifier.weight(1f).verticalScroll(rememberScrollState()).padding(start = 16.dp, end = 16.dp, bottom = 16.dp),
-            verticalArrangement = Arrangement.spacedBy(12.dp),
+        HomeHeader(onGuide, onFinder = { finder = true })
+        LazyColumn(
+            Modifier.weight(1f),
+            contentPadding = PaddingValues(start = 16.dp, end = 16.dp, bottom = 16.dp),
+            verticalArrangement = Arrangement.spacedBy(10.dp),
         ) {
-            Banner(idle && netState == NationalNet.State.NATIONAL && !killed, BannerKind.WARN, Icons.Outlined.PublicOff,
-                stringResource(R.string.national_banner), stringResource(R.string.national_banner_btn), onNational)
-            Banner(killed, BannerKind.BAD, Icons.Outlined.GppMaybe, stringResource(R.string.kill_banner), stringResource(R.string.unblock)) {
-                runCatching { ctx.startActivity(Intent(Settings.ACTION_VPN_SETTINGS)) }
+            item(key = "banners") {
+                Column {
+                    Banner(idle && netState == NationalNet.State.NATIONAL && !killed, BannerKind.WARN, Icons.Outlined.PublicOff,
+                        stringResource(R.string.national_banner), stringResource(R.string.national_banner_btn), onNational)
+                    Banner(killed, BannerKind.BAD, Icons.Outlined.GppMaybe, stringResource(R.string.kill_banner), stringResource(R.string.unblock)) {
+                        runCatching { ctx.startActivity(Intent(Settings.ACTION_VPN_SETTINGS)) }
+                    }
+                    ReconnectBanner()
+                }
             }
 
-            ReconnectBanner()
-
-            Hero(look, state, search, size, empty, killed, onToggle)
-
-            if (state is VpnState.Connected) { TrafficCard(traffic); ExitCard() }
-
-            if (!empty) {
-                val connected = state as? VpnState.Connected
-                val auto = (connected?.pool ?: 1) > 1
-                ServerCard(
-                    caption = if (auto) stringResource(R.string.auto_mode, connected!!.pool) else stringResource(R.string.current_server),
-                    name = if (auto) scopeLabel(settings.fastestScope) else (connected?.server ?: selected)?.name.orEmpty(),
-                    avatar = { if (auto) IconAvatar(Icons.Outlined.AutoMode) else ServerAvatar((connected?.server ?: selected)!!.protocol) },
-                    pill = { if (state is VpnState.Error) LatencyPill(-2) else (connected?.server ?: selected)?.let { s -> PingPill(servers.firstOrNull { it.id == s.id } ?: s) } },
-                    onClick = { picker = true },
-                )
+            item(key = "hero") {
+                // WARP needs no servers: from off it works on an empty list too
+                val warpOn = actionsOn || (empty && idle && search == null && reconnect == null)
+                Hero(look, state, search, size, empty, killed, actionsOn, warpOn, errorFirst = state is VpnState.Error,
+                    onToggle = onToggle, onFastest = onFastest, onWarp = onWarp)
             }
 
-            if (state is VpnState.Connected) HomeSpeedTest()
-
-            search?.let { s -> SearchCard(s) }
-
-            if (state is VpnState.Disconnected && search == null && !empty) {
-                val last = remember(servers) { VpnController.lastSuccessful() }
-                last?.let { (server, time) -> LastConnectionCard(server, time) { onPick(server) } }
+            if (state is VpnState.Connected) {
+                item(key = "traffic") { TrafficCard(traffic) }
+                item(key = "exit") { ExitCard() }
             }
 
-            if (!empty && search == null && reconnect == null && state !is VpnState.Connected && state !is VpnState.Connecting) {
-                Actions(errorFirst = state is VpnState.Error, scopeKey = settings.fastestScope, onFastest = onFastest, onWarp = onWarp,
-                    onFinder = { finder = true }, onEmergency = { emergencyOpen = true })
-            }
+            search?.let { s -> item(key = "search") { SearchCard(s) } }
 
-            if (empty) EmptyCards(onAddServer, onWarp, onGuide)
+            if (empty) item(key = "empty") { EmptyCards(onAddServer, onWarp, onGuide) }
+            else {
+                // Categories: the one picked is also where "fastest" searches
+                item(key = "scopes") { ScopeChips(scopes, settings.fastestScope) }
+                for (sec in sections) {
+                    val open = sec.key !in settings.collapsed
+                    item(key = "h_${sec.key}") {
+                        HomeSectionHeader(sec.title, sec.servers.size, open, sec.servers.any { it.id == connectedId },
+                            Modifier.animateItem()) { Repository.toggleCollapsed(sec.key) }
+                    }
+                    if (open) items(sec.servers, key = { "${sec.key}/${it.id}" }) { s ->
+                        val starred = s.id in settings.favorites
+                        ServerItem(
+                            s, selected = s.id == selected?.id, connected = s.id == connectedId, onClick = { onPick(s) },
+                            container = MaterialTheme.colorScheme.surfaceContainer,
+                            subtitle = protocolLine(s),
+                            modifier = Modifier.animateItem(),
+                            trailing = { StarButton(s, starred) },
+                        )
+                    }
+                }
+
+                // Last: the server in use (or chosen), and when off the last one that worked
+                item(key = "current") {
+                    val connected = state as? VpnState.Connected
+                    val auto = (connected?.pool ?: 1) > 1
+                    val current = connected?.server ?: selected
+                    if (current != null) ServerCard(
+                        caption = if (auto) stringResource(R.string.auto_mode, connected!!.pool) else stringResource(R.string.current_server),
+                        name = if (auto) scopeLabel(settings.fastestScope) else current.name,
+                        avatar = { if (auto) IconAvatar(Icons.Outlined.AutoMode) else ServerAvatar(current.protocol) },
+                        pill = { if (state is VpnState.Error) LatencyPill(-2) else PingPill(servers.firstOrNull { it.id == current.id } ?: current) },
+                        onClick = { picker = true },
+                    )
+                }
+                if (state is VpnState.Disconnected && search == null) {
+                    item(key = "last") {
+                        val last = remember(servers) { VpnController.lastSuccessful() }
+                        last?.let { (server, time) -> LastConnectionCard(server, time) { onPick(server) } }
+                    }
+                }
+                if (state is VpnState.Connected) item(key = "speed") { HomeSpeedTest() }
+                if (actionsOn) item(key = "emergency") {
+                    TextButton(onClick = { emergencyOpen = true }, modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp)) {
+                        Text(stringResource(R.string.emergency_button), style = MaterialTheme.typography.bodyMedium.copy(textDecoration = TextDecoration.Underline),
+                            textAlign = TextAlign.Center)
+                    }
+                }
+            }
         }
     }
 
@@ -265,23 +311,33 @@ fun HomeScreen(
 // ---------------------------------------------------------------- header
 
 @Composable
-private fun HomeHeader(onGuide: () -> Unit) {
+private fun HomeHeader(onGuide: () -> Unit, onFinder: () -> Unit) {
     Row(Modifier.fillMaxWidth().heightIn(min = 56.dp).padding(start = 16.dp, end = 8.dp, top = 8.dp, bottom = 4.dp),
         verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
         Image(painterResource(R.drawable.logo), null, Modifier.size(36.dp))
         Text(stringResource(R.string.app_name), style = MaterialTheme.typography.titleLarge)
         UpdateBadge()
         Spacer(Modifier.weight(1f))
+        IconButton(onClick = onFinder, modifier = Modifier.size(48.dp)) {
+            Icon(Icons.Outlined.Search, stringResource(R.string.finder), tint = MaterialTheme.colorScheme.onSurfaceVariant)
+        }
         IconButton(onClick = onGuide, modifier = Modifier.size(48.dp)) {
             Icon(Icons.AutoMirrored.Outlined.HelpOutline, stringResource(R.string.guide), tint = MaterialTheme.colorScheme.onSurfaceVariant)
         }
     }
 }
 
-// ---------------------------------------------------------------- button + status
+// ---------------------------------------------------------------- the three buttons + status
 
+/**
+ * The top of home: "fastest" (rocket), the connect button in the middle, WARP (lightning), side by side, and the
+ * status under them. The two side ones work from off; after an error "fastest" is the filled one.
+ */
 @Composable
-private fun Hero(look: ConnectLook, state: VpnState, search: SearchProgress?, size: ConnectSize, empty: Boolean, killed: Boolean, onToggle: () -> Unit) {
+private fun Hero(
+    look: ConnectLook, state: VpnState, search: SearchProgress?, size: ConnectSize, empty: Boolean, killed: Boolean,
+    actionsOn: Boolean, warpOn: Boolean, errorFirst: Boolean, onToggle: () -> Unit, onFastest: () -> Unit, onWarp: () -> Unit,
+) {
     val st = MaterialTheme.status
     val title = when {
         empty -> stringResource(R.string.empty_title)
@@ -298,27 +354,31 @@ private fun Hero(look: ConnectLook, state: VpnState, search: SearchProgress?, si
         ConnectLook.OFF -> MaterialTheme.colorScheme.onSurface
     }
     val on = look == ConnectLook.CONNECTED || look == ConnectLook.CONNECTING || look == ConnectLook.SEARCHING
-    Column(Modifier.fillMaxWidth().padding(top = if (size == ConnectSize.Normal) 20.dp else 4.dp, bottom = if (size == ConnectSize.Normal) 12.dp else 4.dp),
-        horizontalAlignment = Alignment.CenterHorizontally) {
-        ConnectButton(
-            look, size,
-            label = stringResource(if (on) R.string.cd_disconnect else R.string.cd_connect),
-            stateLabel = title,
-            searchProgress = searchFraction(search),
-            enabled = !empty,
-            onClick = onToggle,
-        )
-        Spacer(Modifier.height(14.dp))
+    Column(Modifier.fillMaxWidth().padding(top = 4.dp, bottom = 2.dp), horizontalAlignment = Alignment.CenterHorizontally) {
+        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceEvenly, verticalAlignment = Alignment.CenterVertically) {
+            QuickAction(Icons.Outlined.RocketLaunch, stringResource(R.string.home_fast), stringResource(R.string.fastest_connect),
+                enabled = actionsOn, filled = errorFirst, onClick = onFastest)
+            ConnectButton(
+                look, size,
+                label = stringResource(if (on) R.string.cd_disconnect else R.string.cd_connect),
+                stateLabel = title,
+                searchProgress = searchFraction(search),
+                enabled = !empty,
+                onClick = onToggle,
+            )
+            QuickAction(Icons.Outlined.Bolt, stringResource(R.string.home_warp), stringResource(R.string.warp_home),
+                enabled = warpOn, filled = !errorFirst, onClick = onWarp)
+        }
+        Spacer(Modifier.height(6.dp))
         Text(title, style = MaterialTheme.typography.titleLarge, color = titleColor, textAlign = TextAlign.Center,
             modifier = Modifier.semantics { liveRegion = LiveRegionMode.Polite })
-        Spacer(Modifier.height(2.dp))
         val sub = MaterialTheme.typography.bodyMedium
         val variant = MaterialTheme.colorScheme.onSurfaceVariant
         when {
             state is VpnState.Connected -> {
                 var now by remember { mutableLongStateOf(System.currentTimeMillis()) }
                 LaunchedEffect(state.since) { while (true) { now = System.currentTimeMillis(); delay(1000) } }
-                RollingText(localDigits(formatDuration(now - state.since)), MaterialTheme.typography.headlineSmall.copy(fontSize = 26.sp, fontWeight = FontWeight.Bold),
+                RollingText(localDigits(formatDuration(now - state.since)), MaterialTheme.typography.titleLarge.copy(fontWeight = FontWeight.Bold),
                     color = variant)
             }
             search != null -> Text(searchLine(search, state), style = sub, color = variant, textAlign = TextAlign.Center)
@@ -328,6 +388,25 @@ private fun Hero(look: ConnectLook, state: VpnState, search: SearchProgress?, si
             killed -> Text(stringResource(R.string.kill_banner_sub), style = sub, color = variant, textAlign = TextAlign.Center)
             else -> Text(stringResource(R.string.tap_to_connect), style = sub, color = variant, textAlign = TextAlign.Center)
         }
+    }
+}
+
+/** A round 64dp button with its name under it: "fastest" or WARP next to the connect button. */
+@Composable
+private fun QuickAction(icon: ImageVector, label: String, description: String, enabled: Boolean, filled: Boolean, onClick: () -> Unit) {
+    val cs = MaterialTheme.colorScheme
+    val bg = when { !enabled -> cs.surfaceContainerHigh; filled -> cs.primary; else -> cs.primaryContainer }
+    val fg = when { !enabled -> cs.onSurfaceVariant.copy(alpha = 0.6f); filled -> cs.onPrimary; else -> cs.onPrimaryContainer }
+    Column(Modifier.widthIn(min = 72.dp, max = 96.dp), horizontalAlignment = Alignment.CenterHorizontally) {
+        Surface(
+            onClick = onClick, enabled = enabled, shape = CircleShape, color = bg, contentColor = fg,
+            modifier = Modifier.size(64.dp).semantics { contentDescription = description },
+        ) {
+            Box(contentAlignment = Alignment.Center) { Icon(icon, null, Modifier.size(30.dp)) }
+        }
+        Spacer(Modifier.height(6.dp))
+        Text(label, style = MaterialTheme.typography.labelLarge, textAlign = TextAlign.Center, maxLines = 2,
+            color = if (enabled) cs.onSurface else cs.onSurfaceVariant)
     }
 }
 
@@ -491,80 +570,86 @@ private fun LastConnectionCard(server: Server, time: Long, onReconnect: () -> Un
     }
 }
 
-/**
- * Fastest (with its scope) and WARP, 56dp; WARP is the filled one, except after an error, when "fastest" is the next
- * thing to try and swaps with it. Emergency mode is an underlined text button under them.
- */
+/** Where the server list and "fastest" look: all servers, the user's own, one subscription or one group. */
 @Composable
-private fun Actions(errorFirst: Boolean, scopeKey: String, onFastest: () -> Unit, onWarp: () -> Unit, onFinder: () -> Unit, onEmergency: () -> Unit) {
-    val cs = MaterialTheme.colorScheme
-    val filled = ButtonDefaults.buttonColors(containerColor = cs.primary, contentColor = cs.onPrimary)
-    val tonal = ButtonDefaults.buttonColors(containerColor = cs.primaryContainer, contentColor = cs.onPrimaryContainer)
-    val shape = MaterialTheme.shapes.medium
-    Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-        Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
-            Button(onClick = onFastest, colors = if (errorFirst) filled else tonal, shape = shape,
-                modifier = Modifier.weight(1f).heightIn(min = ActionHeight)) {
-                Icon(Icons.Outlined.Speed, null)
-                Spacer(Modifier.width(8.dp))
-                Text(stringResource(R.string.fastest_connect), style = MaterialTheme.typography.labelLarge.copy(fontSize = 16.sp), textAlign = TextAlign.Center)
-            }
-            ScopePicker(scopeKey)
-        }
-        Button(onClick = onWarp, colors = if (errorFirst) tonal else filled, shape = shape,
-            modifier = Modifier.fillMaxWidth().heightIn(min = ActionHeight)) {
-            Icon(Icons.Outlined.Bolt, null)
-            Spacer(Modifier.width(8.dp))
-            Text(stringResource(R.string.warp_home), style = MaterialTheme.typography.labelLarge.copy(fontSize = 16.sp))
-        }
-        TextButton(onClick = onFinder, modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp)) {
-            Icon(Icons.Outlined.Search, null, Modifier.size(20.dp))
-            Spacer(Modifier.width(8.dp))
-            Text(stringResource(R.string.finder), style = MaterialTheme.typography.bodyMedium)
-        }
-        TextButton(onClick = onEmergency, modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp)) {
-            Text(stringResource(R.string.emergency_button), style = MaterialTheme.typography.bodyMedium.copy(textDecoration = TextDecoration.Underline),
-                textAlign = TextAlign.Center)
+private fun ScopeChips(options: List<Pair<String, String>>, scopeKey: String) {
+    val current = options.firstOrNull { it.first == scopeKey }?.first ?: "all"
+    LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp), contentPadding = PaddingValues(vertical = 2.dp)) {
+        items(options, key = { it.first }) { (key, label) ->
+            FilterChip(current == key, onClick = { pickScope(key) },
+                label = { Text(label, style = MaterialTheme.typography.bodyMedium.copy(fontSize = 14.sp), maxLines = 1, overflow = TextOverflow.Ellipsis) },
+                leadingIcon = if (current == key) { { Icon(Icons.Outlined.Check, null, Modifier.size(18.dp)) } } else null,
+                shape = RoundedCornerShape(12.dp), modifier = Modifier.height(36.dp).widthIn(max = 220.dp))
         }
     }
 }
 
-/** Where "connect to fastest" searches: all servers, the user's own, one subscription or one group. */
+/** Picks the category "fastest" searches; the current server moves to its best one if it isn't in it. */
+private fun pickScope(key: String) {
+    Repository.updateSettings { it.copy(fastestScope = key) }
+    val pool = Repository.fastestCandidates(key)
+    if (pool.none { it.id == Repository.settings.value.selectedServerId }) {
+        pool.minByOrNull { it.score ?: if (it.lastPingMs > 0) it.lastPingMs * 10 else Long.MAX_VALUE }?.let { Repository.select(it.id) }
+    }
+}
+
+/** A category of the home list: its key (the same as on the servers tab, so open / closed is shared), name, servers. */
+private class HomeSection(val key: String, val title: String, val servers: List<Server>)
+
+/** The home list: with "all", every source in its own section (groups only hold copies); otherwise only the one picked. */
 @Composable
-private fun ScopePicker(scopeKey: String) {
-    val subs by Repository.subscriptions.collectAsStateWithLifecycle()
-    val groups by Repository.groups.collectAsStateWithLifecycle()
-    var open by remember { mutableStateOf(false) }
-    val options = scopeOptions(subs, groups)
-    val current = options.firstOrNull { it.first == scopeKey }?.second ?: options.first().second
-    val short = if (scopeKey == "all") stringResource(R.string.scope_short_all) else current
-    Box {
-        OutlinedButton(onClick = { open = true }, shape = MaterialTheme.shapes.medium, contentPadding = PaddingValues(start = 12.dp, end = 6.dp),
-            border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline),
-            modifier = Modifier.heightIn(min = ActionHeight).widthIn(max = 140.dp)) {
-            Text(short, style = MaterialTheme.typography.bodyMedium.copy(fontSize = 14.sp), color = MaterialTheme.colorScheme.onSurface,
-                maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f, fill = false))
-            Icon(Icons.Outlined.ArrowDropDown, stringResource(R.string.scope_choose, current), Modifier.size(20.dp), tint = MaterialTheme.colorScheme.onSurface)
+private fun homeSections(
+    servers: List<Server>, subs: List<com.netino.vpn.data.Subscription>, groups: List<com.netino.vpn.data.ServerGroup>,
+    scope: String, favorites: Set<String>,
+): List<HomeSection> {
+    val manual = stringResource(R.string.manual_servers)
+    val warp = stringResource(R.string.warp_section)
+    val builtin = stringResource(R.string.builtin_sub)
+    return remember(servers, subs, groups, scope, favorites, manual, warp, builtin) {
+        fun order(l: List<Server>) = l.sortedWith(compareBy<Server>(
+            { if (it.id in favorites) 0 else 1 }, { it.score ?: Long.MAX_VALUE }, { if (it.lastPingMs > 0) it.lastPingMs else Long.MAX_VALUE }))
+        val all = buildList {
+            add(HomeSection("manual", manual, servers.filter { it.subscriptionId == null }))
+            add(HomeSection(com.netino.vpn.core.Warp.SUB, warp, servers.filter { it.subscriptionId == com.netino.vpn.core.Warp.SUB }))
+            subs.filter { !it.builtIn }.forEach { s -> add(HomeSection(s.id, s.name, servers.filter { it.subscriptionId == s.id })) }
+            subs.filter { it.builtIn }.forEach { s -> add(HomeSection(s.id, builtin, servers.filter { it.subscriptionId == s.id })) }
         }
-        DropdownMenu(open, onDismissRequest = { open = false }) {
-            Text(stringResource(R.string.fastest_scope), style = MaterialTheme.typography.labelMedium,
-                color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.padding(horizontal = 16.dp, vertical = 6.dp))
-            options.forEach { (key, label) ->
-                DropdownMenuItem(
-                    text = { Text(label, maxLines = 1, overflow = TextOverflow.Ellipsis) },
-                    onClick = {
-                        Repository.updateSettings { it.copy(fastestScope = key) }
-                        // The server card and its list now show this scope: pick its best server if the current one isn't in it
-                        val pool = Repository.fastestCandidates(key)
-                        if (pool.none { it.id == Repository.settings.value.selectedServerId }) {
-                            pool.minByOrNull { it.score ?: if (it.lastPingMs > 0) it.lastPingMs * 10 else Long.MAX_VALUE }?.let { Repository.select(it.id) }
-                        }
-                        open = false
-                    },
-                    leadingIcon = { RadioButton(selected = key == scopeKey, onClick = null) },
-                )
-            }
-        }
+        val picked = when {
+            scope == "manual" -> all.filter { it.key == "manual" }
+            scope.startsWith("sub:") -> all.filter { it.key == scope.removePrefix("sub:") }
+            scope.startsWith("group:") -> groups.firstOrNull { it.id == scope.removePrefix("group:") }
+                ?.let { g -> listOf(HomeSection("g:${g.id}", g.name, Repository.groupServers(g, servers))) }.orEmpty()
+            else -> all
+        }.filter { it.servers.isNotEmpty() }
+        // A category that is empty now (or was deleted) shows everything, as "fastest" then does
+        picked.ifEmpty { all.filter { it.servers.isNotEmpty() } }.map { HomeSection(it.key, it.title, order(it.servers)) }
+    }
+}
+
+/** A category's title in the home list: tap to open or close it. */
+@Composable
+private fun HomeSectionHeader(title: String, count: Int, open: Boolean, containsConnected: Boolean, modifier: Modifier, onToggle: () -> Unit) {
+    val cs = MaterialTheme.colorScheme
+    val state = stringResource(if (open) R.string.expanded else R.string.collapsed)
+    Row(modifier.fillMaxWidth().clip(RoundedCornerShape(12.dp)).clickable(onClick = onToggle).heightIn(min = 44.dp)
+        .padding(horizontal = 4.dp).semantics { stateDescription = state },
+        verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+        Text(title, style = MaterialTheme.typography.titleSmall.copy(fontSize = 15.sp), fontWeight = FontWeight.SemiBold,
+            maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f, fill = false))
+        if (containsConnected) Box(Modifier.size(8.dp).clip(CircleShape).background(MaterialTheme.status.good))
+        Spacer(Modifier.weight(1f))
+        Text(localDigits("$count"), style = MaterialTheme.typography.bodySmall.copy(fontSize = 13.sp), color = cs.onSurfaceVariant)
+        Icon(if (open) Icons.Outlined.ExpandLess else Icons.Outlined.ExpandMore, null, tint = cs.onSurfaceVariant)
+    }
+}
+
+/** Star a server to keep it at the top of its category. */
+@Composable
+private fun StarButton(s: Server, starred: Boolean) {
+    val label = stringResource(if (starred) R.string.unstar else R.string.star, s.name)
+    IconButton(onClick = { Repository.toggleFavorite(s.id) }, modifier = Modifier.semantics { this.selected = starred }) {
+        Icon(if (starred) Icons.Filled.Star else Icons.Outlined.StarOutline, label,
+            tint = if (starred) (if (isDarkSurface()) Color(0xFFFBBF24) else Color(0xFFB7791F)) else MaterialTheme.colorScheme.onSurfaceVariant)
     }
 }
 

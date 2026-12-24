@@ -37,7 +37,7 @@ def sh(cmd, timeout=30):
 def strings(folder):
     out = {}
     for e in ET.parse(RES / folder / "strings.xml").getroot().iter("string"):
-        out[e.get("name")] = "".join(e.itertext()).replace("\\'", "'").replace("\\n", "\n")
+        out[e.get("name")] = "".join(e.itertext()).replace("\\'", "'").replace('\\"', '"').replace("\\n", "\n")
     return out
 
 
@@ -181,6 +181,24 @@ def home():
     tap(text=t("tab_home"))
 
 
+def notification():
+    """Netino's connection notification: (title, text), or ("", "") if there is none."""
+    out = sh("dumpsys notification --noredact", timeout=30)
+    for block in out.split("NotificationRecord(")[1:]:
+        if f"pkg={PKG}" not in block or "↓" not in block:
+            continue
+        title = re.search(r"android\.title=\S+ \((.*)\)$", block, re.M)
+        text = re.search(r"android\.text=\S+ \((.*)\)$", block, re.M)
+        return (title.group(1) if title else "", text.group(1) if text else "")
+    return ("", "")
+
+
+def bps(value):
+    """'1.2 Mbps' / '800 Kbps' / '0 bps' -> bits per second."""
+    m = re.match(r"\s*([\d.]+)\s*([MK]?)bps", value)
+    return float(m.group(1)) * {"M": 1e6, "K": 1e3}.get(m.group(2), 1) if m else -1
+
+
 def pick(name):
     """Servers tab, then the server's row: selects it, or switches to it while connected."""
     tap(text=t("tab_servers"))
@@ -232,6 +250,21 @@ def _():
     assert d(text="CI one").wait(timeout=5), "the chosen server isn't on the home screen"
 
 
+@step("home: three buttons on top, the list by category under them")
+def _():
+    home()
+    boxes = []
+    for desc in (t("fastest_connect"), t("cd_connect"), t("warp_home")):
+        assert d(description=desc).wait(timeout=5), f"no '{desc}' button on home"
+        b = d(description=desc).info["bounds"]
+        boxes.append(((b["top"] + b["bottom"]) / 2, (b["left"] + b["right"]) / 2))
+    assert max(y for y, _ in boxes) - min(y for y, _ in boxes) < 60, f"the three buttons aren't side by side: {boxes}"
+    assert d(text=t("scope_all")).exists, "no category chips under the buttons"
+    assert d(text="CI two").wait(timeout=5), "the server list isn't on home"
+    top = boxes[1][0]
+    assert d(text="CI two").info["bounds"]["top"] > top, "the list isn't under the buttons"
+
+
 @step("connect")
 def _():
     tap(desc=t("cd_connect"))
@@ -244,6 +277,31 @@ def _():
     until("the exit address card", lambda: d(text=t("exit_title")).exists, 10)
     until("the address", lambda: d(textMatches=r"\d+\.\d+\.\d+\.\d+|[0-9a-f:]{6,}").exists, 40)
     return d(textMatches=r"\d+\.\d+\.\d+\.\d+|[0-9a-f:]{6,}").get_text()[:4] + "…"
+
+
+@step("notification: download under ↓, upload under ↑")
+def _():
+    # Another app downloads through the tunnel: the notification must show it as download
+    dl = subprocess.Popen(["adb", "shell", "printf 'GET /100mb.test HTTP/1.0\\r\\nHost: cachefly.cachefly.net\\r\\n\\r\\n' | "
+                           "nc -w 10 cachefly.cachefly.net 80 > /dev/null"], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+    samples = []
+    try:
+        end = time.time() + 20
+        while time.time() < end and dl.poll() is None:
+            time.sleep(2)
+            title, text = notification()
+            m = re.match(r"↓ (.*?) · ↑ (.*?) · ", text)
+            if m:
+                samples.append((bps(m.group(1)), bps(m.group(2)), text))
+    finally:
+        dl.kill()
+    assert samples, f"no speed in the notification: {notification()}"
+    down, up, text = max(samples)
+    best_up = max(samples, key=lambda x: x[1])
+    if down < 200e3 and best_up[1] < 200e3:
+        return f"the download didn't get going ({text}); nothing to compare"
+    assert down > 4 * up, f"while downloading the notification shows more upload than download: {text}"
+    return text
 
 
 @step("switch server while connected")
@@ -274,7 +332,7 @@ def _():
 
 @step("cancel a search")
 def _():
-    tap(text=t("fastest_connect"))
+    tap(desc=t("fastest_connect"))
     tap(desc=t("cd_disconnect"), timeout=5)
     until("off after one tap", lambda: d(text=t("status_disconnected")).exists, 5)
     time.sleep(6)
@@ -319,7 +377,9 @@ def _():
     connected()
     until("traffic flows again", lambda: "204" in fetch(), 150, 3)
     connected()
-    assert not d(text="CI dead").exists, "still on the dead server"
+    # The whole list is on home now, so the name is read from the notification's title
+    until("the notification names the server", lambda: notification()[0], 10)
+    assert "CI dead" not in notification()[0], f"still on the dead server: {notification()[0]}"
     tap(desc=t("cd_disconnect"))
     off()
 
@@ -343,7 +403,7 @@ def tour():
         d.press("back")
         time.sleep(0.7)
     home()
-    tap(text=t("finder"))
+    tap(desc=t("finder"))
     assert d(text=t("finder_start")).wait(timeout=5), "the server finder didn't open"
     time.sleep(1)
     shot(f"{lang}-finder")
@@ -393,6 +453,37 @@ def settings_search():
     home()
 
 
+@step("share a category")
+def _():
+    open_app()
+    tap(text=t("tab_servers"))
+    mine = t("manual_servers")
+    assert d(text=mine).wait(timeout=5), "no 'My servers' section"
+    # A long press on the header opens its menu, like ⋮
+    d(text=mine).long_click()
+    assert d(text=t("share")).wait(timeout=5), "the long press didn't open the menu with Share"
+    assert d(text=t("delete")).exists, "'My servers' can't be deleted"
+    tap(text=t("share"))
+    assert d(text=t("share_title").replace("%1$s", mine)).wait(timeout=5), "the share dialog didn't open"
+    assert d(text=t("share_as_text")).exists and d(text=t("share_as_file")).exists, "no text / file choices"
+    assert not d(text=t("share_sub_link")).exists, "'My servers' has no subscription link"
+    shot("share-dialog")
+    tap(text=t("close"))
+    # Netino's own list: shared or deleted nowhere
+    builtin = t("builtin_sub")
+    for _ in range(6):
+        if d(text=builtin).wait(timeout=2):
+            break
+        d.swipe_ext("up", 0.6)
+    if d(text=builtin).exists:
+        tap(desc=t("section_options").replace("%1$s", builtin))
+        assert d(text=t("test_real")).wait(timeout=5), "no menu"
+        assert not d(text=t("share")).exists and not d(text=t("delete")).exists, "Netino's own list can be shared or deleted"
+        d.press("back")
+        return "Netino's list: no share, no delete"
+    return "Netino's list didn't load; only 'My servers' checked"
+
+
 step("settings search, English")(settings_search)
 step("every screen, English")(tour)
 
@@ -408,6 +499,20 @@ def _():
 
 
 step("settings search, Persian")(settings_search)
+
+
+@step("delete a category")
+def _():
+    open_app()
+    tap(text=t("tab_servers"))
+    mine = t("manual_servers")
+    assert d(text=mine).wait(timeout=5), "no 'My servers' section"
+    tap(desc=t("section_options").replace("%1$s", mine))
+    tap(text=t("delete"))
+    before, after = t("delete_category_q").replace("%1$s", mine).split("%2$s")
+    assert d(textMatches=f"\\Q{before}\\E.+\\Q{after}\\E").wait(timeout=5), "no confirmation that names the category"
+    tap(text=t("delete"))
+    until("its servers are gone", lambda: not d(text="CI one").exists and not d(text="CI two").exists, 5)
 
 
 @step("no crash")
