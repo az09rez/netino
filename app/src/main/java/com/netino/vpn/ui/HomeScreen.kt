@@ -166,7 +166,8 @@ fun HomeScreen(
     // Size: small screens and large text get a smaller button so the rest stays visible
     val fontScale = LocalDensity.current.fontScale
     val size = when {
-        fontScale >= 1.3f || LocalConfiguration.current.screenWidthDp < 360 -> ConnectSize.HomeCompact
+        fontScale >= 1.5f -> ConnectSize.Tiny
+        LocalConfiguration.current.screenHeightDp < 700 || fontScale >= 1.3f -> ConnectSize.Compact
         else -> ConnectSize.Home
     }
 
@@ -196,6 +197,8 @@ fun HomeScreen(
     val scopes = scopeOptions(subs, groups)
     val sections = homeSections(servers, subs, groups, settings.fastestScope, settings.favorites)
     val connectedId = (state as? VpnState.Connected)?.server?.id
+    // Open / closed only for home: a category closed on the servers tab still shows its servers here
+    var closed by remember { mutableStateOf(emptySet<String>()) }
 
     Column(modifier.fillMaxSize().statusBarsPadding()) {
         HomeHeader(onGuide, onFinder = { finder = true })
@@ -234,10 +237,10 @@ fun HomeScreen(
                 // Categories: the one picked is also where "fastest" searches
                 item(key = "scopes") { ScopeChips(scopes, settings.fastestScope) }
                 for (sec in sections) {
-                    val open = sec.key !in settings.collapsed
+                    val open = sec.key !in closed
                     item(key = "h_${sec.key}") {
                         HomeSectionHeader(sec.title, sec.servers.size, open, sec.servers.any { it.id == connectedId },
-                            Modifier.animateItem()) { Repository.toggleCollapsed(sec.key) }
+                            Modifier.animateItem()) { closed = if (sec.key in closed) closed - sec.key else closed + sec.key }
                     }
                     if (open) items(sec.servers, key = { "${sec.key}/${it.id}" }) { s ->
                         val starred = s.id in settings.favorites
@@ -327,11 +330,11 @@ private fun HomeHeader(onGuide: () -> Unit, onFinder: () -> Unit) {
     }
 }
 
-// ---------------------------------------------------------------- the three buttons + status
+// ---------------------------------------------------------------- the big button, status, two actions
 
 /**
- * The top of home: "fastest" (rocket), the connect button in the middle, WARP (lightning), side by side, and the
- * status under them. The two side ones work from off; after an error "fastest" is the filled one.
+ * The top of home: the big connect button, the status under it, and under that "fastest" (rocket) and WARP
+ * (lightning) as two boxes side by side. The two boxes work from off; after an error "fastest" is the filled one.
  */
 @Composable
 private fun Hero(
@@ -354,22 +357,16 @@ private fun Hero(
         ConnectLook.OFF -> MaterialTheme.colorScheme.onSurface
     }
     val on = look == ConnectLook.CONNECTED || look == ConnectLook.CONNECTING || look == ConnectLook.SEARCHING
-    Column(Modifier.fillMaxWidth().padding(top = 4.dp, bottom = 2.dp), horizontalAlignment = Alignment.CenterHorizontally) {
-        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceEvenly, verticalAlignment = Alignment.CenterVertically) {
-            QuickAction(Icons.Outlined.RocketLaunch, stringResource(R.string.home_fast), stringResource(R.string.fastest_connect),
-                enabled = actionsOn, filled = errorFirst, onClick = onFastest)
-            ConnectButton(
-                look, size,
-                label = stringResource(if (on) R.string.cd_disconnect else R.string.cd_connect),
-                stateLabel = title,
-                searchProgress = searchFraction(search),
-                enabled = !empty,
-                onClick = onToggle,
-            )
-            QuickAction(Icons.Outlined.Bolt, stringResource(R.string.home_warp), stringResource(R.string.warp_home),
-                enabled = warpOn, filled = !errorFirst, onClick = onWarp)
-        }
-        Spacer(Modifier.height(6.dp))
+    Column(Modifier.fillMaxWidth().padding(top = 4.dp), horizontalAlignment = Alignment.CenterHorizontally) {
+        ConnectButton(
+            look, size,
+            label = stringResource(if (on) R.string.cd_disconnect else R.string.cd_connect),
+            stateLabel = title,
+            searchProgress = searchFraction(search),
+            enabled = !empty,
+            onClick = onToggle,
+        )
+        Spacer(Modifier.height(8.dp))
         Text(title, style = MaterialTheme.typography.titleLarge, color = titleColor, textAlign = TextAlign.Center,
             modifier = Modifier.semantics { liveRegion = LiveRegionMode.Polite })
         val sub = MaterialTheme.typography.bodyMedium
@@ -388,25 +385,34 @@ private fun Hero(
             killed -> Text(stringResource(R.string.kill_banner_sub), style = sub, color = variant, textAlign = TextAlign.Center)
             else -> Text(stringResource(R.string.tap_to_connect), style = sub, color = variant, textAlign = TextAlign.Center)
         }
+        Spacer(Modifier.height(14.dp))
+        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+            ActionBox(Icons.Outlined.RocketLaunch, stringResource(R.string.home_fast), stringResource(R.string.fastest_connect),
+                enabled = actionsOn, filled = errorFirst, onClick = onFastest, modifier = Modifier.weight(1f))
+            ActionBox(Icons.Outlined.Bolt, stringResource(R.string.home_warp), stringResource(R.string.warp_home),
+                enabled = warpOn, filled = !errorFirst, onClick = onWarp, modifier = Modifier.weight(1f))
+        }
     }
 }
 
-/** A round 64dp button with its name under it: "fastest" or WARP next to the connect button. */
+/** One of the two boxes under the connect button: "fastest" or WARP, icon and name, 56dp high. */
 @Composable
-private fun QuickAction(icon: ImageVector, label: String, description: String, enabled: Boolean, filled: Boolean, onClick: () -> Unit) {
+private fun ActionBox(
+    icon: ImageVector, label: String, description: String, enabled: Boolean, filled: Boolean, onClick: () -> Unit, modifier: Modifier,
+) {
     val cs = MaterialTheme.colorScheme
     val bg = when { !enabled -> cs.surfaceContainerHigh; filled -> cs.primary; else -> cs.primaryContainer }
     val fg = when { !enabled -> cs.onSurfaceVariant.copy(alpha = 0.6f); filled -> cs.onPrimary; else -> cs.onPrimaryContainer }
-    Column(Modifier.widthIn(min = 72.dp, max = 96.dp), horizontalAlignment = Alignment.CenterHorizontally) {
-        Surface(
-            onClick = onClick, enabled = enabled, shape = CircleShape, color = bg, contentColor = fg,
-            modifier = Modifier.size(64.dp).semantics { contentDescription = description },
-        ) {
-            Box(contentAlignment = Alignment.Center) { Icon(icon, null, Modifier.size(30.dp)) }
+    Surface(
+        onClick = onClick, enabled = enabled, shape = MaterialTheme.shapes.medium, color = bg, contentColor = fg,
+        modifier = modifier.heightIn(min = ActionHeight).semantics(mergeDescendants = true) { contentDescription = description },
+    ) {
+        Row(Modifier.padding(horizontal = 12.dp, vertical = 8.dp), verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.Center) {
+            Icon(icon, null, Modifier.size(24.dp))
+            Spacer(Modifier.width(8.dp))
+            Text(label, style = MaterialTheme.typography.labelLarge.copy(fontSize = 16.sp), maxLines = 1, overflow = TextOverflow.Ellipsis)
         }
-        Spacer(Modifier.height(6.dp))
-        Text(label, style = MaterialTheme.typography.labelLarge, textAlign = TextAlign.Center, maxLines = 2,
-            color = if (enabled) cs.onSurface else cs.onSurfaceVariant)
     }
 }
 

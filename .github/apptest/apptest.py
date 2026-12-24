@@ -250,19 +250,31 @@ def _():
     assert d(text="CI one").wait(timeout=5), "the chosen server isn't on the home screen"
 
 
-@step("home: three buttons on top, the list by category under them")
+@step("home: big button, two boxes under it, the list by category under them")
 def _():
     home()
-    boxes = []
-    for desc in (t("fastest_connect"), t("cd_connect"), t("warp_home")):
-        assert d(description=desc).wait(timeout=5), f"no '{desc}' button on home"
-        b = d(description=desc).info["bounds"]
-        boxes.append(((b["top"] + b["bottom"]) / 2, (b["left"] + b["right"]) / 2))
-    assert max(y for y, _ in boxes) - min(y for y, _ in boxes) < 60, f"the three buttons aren't side by side: {boxes}"
-    assert d(text=t("scope_all")).exists, "no category chips under the buttons"
+    box = {}
+    for key in ("cd_connect", "fastest_connect", "warp_home"):
+        assert d(description=t(key)).wait(timeout=5), f"no '{t(key)}' button on home"
+        b = d(description=t(key)).info["bounds"]
+        box[key] = b
+    big, fast, warp = box["cd_connect"], box["fastest_connect"], box["warp_home"]
+    assert fast["top"] > big["bottom"] and warp["top"] > big["bottom"], f"the two boxes aren't under the big button: {box}"
+    assert abs(fast["top"] - warp["top"]) < 10 and abs(fast["bottom"] - warp["bottom"]) < 10, f"the two boxes aren't side by side: {box}"
+    assert big["right"] - big["left"] > (fast["right"] - fast["left"]) * 0.7, f"the connect button isn't the big one: {box}"
+    assert d(text=t("scope_all")).exists, "no category chips"
     assert d(text="CI two").wait(timeout=5), "the server list isn't on home"
-    top = boxes[1][0]
-    assert d(text="CI two").info["bounds"]["top"] > top, "the list isn't under the buttons"
+    assert d(text="CI two").info["bounds"]["top"] > fast["bottom"], "the list isn't under the buttons"
+    # A category closed on the servers tab still shows its servers on home
+    tap(text=t("tab_servers"))
+    tap(text=t("manual_servers"))
+    assert d(text="CI two").wait_gone(timeout=5), "the servers tab's section didn't close"
+    home()
+    assert d(text="CI two").wait(timeout=5), "closing it on the servers tab hid it on home"
+    tap(text=t("tab_servers"))
+    tap(text=t("manual_servers"))
+    assert d(text="CI two").wait(timeout=5), "the servers tab's section didn't open again"
+    home()
 
 
 @step("connect")
