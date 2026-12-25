@@ -272,6 +272,8 @@ data class ConnectSize(val button: Int, val halo: Int, val icon: Int) {
         val Normal = ConnectSize(184, 228, 60)
         val Compact = ConnectSize(140, 176, 48)
         val Tiny = ConnectSize(124, 156, 44)
+        /** Home, with "fastest" and WARP as two boxes under it: 164 / 200. */
+        val Home = ConnectSize(164, 200, 56)
     }
 }
 

@@ -47,7 +47,7 @@ object ConfigFiles {
     }
 
     /** The WireGuard app names a tunnel after the file and only accepts 1-15 of [A-Za-z0-9_=+.-]. */
-    private fun fileName(name: String) =
+    internal fun fileName(name: String) =
         name.replace(Regex("[^A-Za-z0-9_=+.-]+"), "_").trim('_').take(15).trimEnd('_').ifEmpty { "netino" }
 
     /** Blocking (file I/O): call from a background dispatcher. */

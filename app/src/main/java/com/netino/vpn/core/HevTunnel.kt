@@ -61,9 +61,12 @@ object HevTunnel {
         runCatching { if (TProxyService.TProxyIsRunning()) TProxyService.TProxyStopService() }
     }
 
-    /** (download, upload) bytes seen on the TUN: [tx_packets, tx_bytes, rx_packets, rx_bytes]; tx = written to apps. */
+    /** (download, upload) bytes seen on the TUN. */
     fun stats(): Pair<Long, Long>? = if (!isSupported) null else runCatching {
+        // hev returns [tx packets, tx bytes, rx packets, rx bytes] from the TUN's side: "tx" is what it read
+        // from the TUN (what apps send = upload), "rx" is what it wrote to the TUN (what apps receive = download).
+        // This returns (received, sent) like TrafficStats, so download comes first.
         val s = TProxyService.TProxyGetStats() ?: return null
-        s[1] to s[3]
+        s[3] to s[1]
     }.getOrNull()
 }

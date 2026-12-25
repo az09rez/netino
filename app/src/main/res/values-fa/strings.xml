@@ -701,4 +701,16 @@
     <string name="sd_live_log">رویدادهای اتصال به ترتیب زمان: وصل شدن، قطع شدن، تعویض سرور و خطاها</string>
     <string name="sd_auto_update">هر اشتراک هر چند ساعت خودش به‌روز شود. از منوی سه‌نقطهٔ همان اشتراک در صفحهٔ سرورها.</string>
     <string name="sd_cap">برای هر روز یا هر ماه یک اندازه تعیین کنید؛ نزدیک پر شدنش خبر می‌دهد</string>
+    <!-- 2.15.0: home with three buttons on top, sharing and deleting categories -->
+    <string name="home_fast">سریع‌ترین</string>
+    <string name="home_warp">WARP</string>
+    <string name="delete_category_q">«%1$s» و %2$s سرور آن حذف شود؟</string>
+    <string name="share_title">اشتراک‌گذاری «%1$s»</string>
+    <string name="share_sub_link">لینک اشتراک</string>
+    <string name="share_sub_link_sub">همان آدرسی که اضافه کردید: هر کس آن را بگیرد فهرست و به‌روزرسانی‌هایش را دارد.</string>
+    <string name="share_configs">کانفیگ‌ها (%1$s)</string>
+    <string name="share_configs_sub">همهٔ سرورهای آن، حتی اگر لینک اشتراک را دیگر ندارید. نتینو هم متن و هم فایل را وارد می‌کند.</string>
+    <string name="share_as_text">ارسال به صورت متن</string>
+    <string name="share_as_file">ارسال به صورت فایل</string>
+    <string name="share_secret_note">هر کسی این‌ها را داشته باشد می‌تواند از این سرورها استفاده کند.</string>
 </resources>
