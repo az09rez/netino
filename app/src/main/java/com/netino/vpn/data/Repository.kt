@@ -39,6 +39,8 @@ object Repository {
 
     /** Receives non-fatal storage errors (shown in the live report). */
     var onStorageError: (String) -> Unit = {}
+    /** A subscription was fetched and its servers replaced (id). The Android app tests them; see SubAutoTest. */
+    var onSubscriptionUpdated: (String) -> Unit = {}
 
     fun init(context: Context) {
         store = SecureStore(context.applicationContext).also { it.onError = { msg -> onStorageError(msg) } }
@@ -203,7 +205,11 @@ object Repository {
         return refreshSubscription(sub.id).onFailure { deleteSubscription(sub.id) }
     }
 
-    private class Fetched(val body: String, val userInfo: String?, val title: String?)
+    /** What a subscription answered: its body and the panel's headers Netino reads. */
+    private class Fetched(
+        val body: String, val userInfo: String?, val title: String?,
+        val supportUrl: String? = null, val webPageUrl: String? = null, val announce: String? = null,
+    )
 
     /**
      * Generic client User-Agents, so panels return the standard link list (some answer an unknown client with
@@ -211,11 +217,15 @@ object Repository {
      */
     private val USER_AGENTS = listOf("v2rayNG/1.10", "v2rayN/7.4", "clash.meta")
 
-    private fun fetch(client: OkHttpClient, url: String, ua: String): Fetched {
-        val req = Request.Builder().url(url).header("User-Agent", ua).build()
+    private fun fetch(client: OkHttpClient, url: String, ua: String, hwid: String?): Fetched {
+        val req = Request.Builder().url(url).header("User-Agent", ua)
+            // Panels that limit devices (Remnawave, Marzban forks) refuse a client without it; only the random id is sent
+            .apply { if (hwid != null) header("x-hwid", hwid) }
+            .build()
         return client.newCall(req).execute().use { r ->
             if (!r.isSuccessful) throw SubscriptionError(SubscriptionError.Reason.HTTP, "HTTP ${r.code}", r.code)
-            Fetched(r.body?.string().orEmpty(), r.header("subscription-userinfo"), r.header("profile-title"))
+            Fetched(r.body?.string().orEmpty(), r.header("subscription-userinfo"), r.header("profile-title"),
+                r.header("support-url"), r.header("profile-web-page-url"), r.header("announce"))
         }
     }
 
@@ -224,12 +234,12 @@ object Repository {
      * fragmented: a subscription domain is often filtered while its configs still work. The first answer
      * with configs in it wins; with none, the most telling error is reported.
      */
-    private fun fetchAnyRoute(url: String): Fetched {
+    private fun fetchAnyRoute(url: String, hwid: String? = null): Fetched {
         var error: SubscriptionError? = null
         var empty: Fetched? = null
         fun attempt(client: OkHttpClient): Fetched? {
             for (ua in USER_AGENTS) {
-                val f = try { fetch(client, url, ua) } catch (e: Exception) {
+                val f = try { fetch(client, url, ua, hwid) } catch (e: Exception) {
                     // A specific reason (DNS, certificate, HTTP code) says more than "no answer" from another route
                     val se = SubscriptionError.from(e)
                     if (error?.reason.let { it == null || it == SubscriptionError.Reason.BLOCKED }) error = se
@@ -258,15 +268,19 @@ object Repository {
         return if (t.startsWith("base64:")) LinkParser.decodeBase64(t.removePrefix("base64:"))?.trim() else t
     }
 
+
     suspend fun refreshSubscription(id: String): Result<Int> = withContext(Dispatchers.IO) {
         val sub = _subs.value.firstOrNull { it.id == id } ?: return@withContext Result.failure(NoSuchElementException())
         runCatching {
             // The free list: Netino's own domain first (ordered for this ISP), then GitHub and its mirror
             val urls = if (sub.builtIn) { NetinoApi.discover(); listOfNotNull(NetinoApi.subUrl()) + BUILTIN_URLS } else listOf(sub.url)
+            // Netino's own list needs no device id; any other gets its random one, kept from now on
+            val hwid = if (sub.builtIn) null else sub.hwid.ifBlank { java.util.UUID.randomUUID().toString().replace("-", "") }
+            if (hwid != null && hwid != sub.hwid) { _subs.update { l -> l.map { if (it.id == id) it.copy(hwid = hwid) else it } }; saveSubs() }
             var error: Throwable? = null
             var fetched: Fetched? = null
             for (u in urls) {
-                fetched = runCatching { fetchAnyRoute(u) }.onFailure { error = it }.getOrNull()
+                fetched = runCatching { fetchAnyRoute(u, hwid) }.onFailure { error = it }.getOrNull()
                 if (fetched != null) break
             }
             val f = fetched ?: throw (error ?: SubscriptionError(SubscriptionError.Reason.OTHER, "fetch failed"))
@@ -291,11 +305,16 @@ object Repository {
                         total = info["total"] ?: 0, expire = info["expire"] ?: 0,
                         // A panel title replaces only the automatic host-name label
                         name = profileTitle(f.title)?.takeIf { _ -> !it.builtIn && it.name == it.url.substringAfter("://").substringBefore('/') } ?: it.name,
+                        // Only for lists the user added: Netino's own has nothing to sell or support
+                        supportUrl = if (it.builtIn) "" else PanelHeaders.link(f.supportUrl),
+                        webPageUrl = if (it.builtIn) "" else PanelHeaders.link(f.webPageUrl),
+                        announce = if (it.builtIn) "" else PanelHeaders.announce(f.announce),
                     )
                 }
             }
             saveSubs()
             if (_servers.value.none { it.id == _settings.value.selectedServerId }) select(merged.first().id)
+            runCatching { onSubscriptionUpdated(id) }
             merged.size
         }
     }

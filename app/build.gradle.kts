@@ -20,8 +20,8 @@ android {
         applicationId = "com.netino.vpn"
         minSdk = 26
         targetSdk = 36
-        versionCode = 33
-        versionName = "2.13.1"
+        versionCode = 35
+        versionName = "2.16.0"
         // Only ship ABIs that libv2ray.aar provides
         ndk { abiFilters += listOf("arm64-v8a", "armeabi-v7a", "x86_64") }
     }
@@ -72,11 +72,11 @@ kotlin {
 // on first build and verified by SHA-256 (pinned versions, so builds are reproducible).
 val nativeLibs = listOf(
     Triple("libv2ray.aar",
-        "https://github.com/2dust/AndroidLibXrayLite/releases/download/v26.9.30/libv2ray.aar",
-        "cf71680b776b9ca583747ba652f816b047a655eab875d8951e6141636d88bbd6"),
+        "https://github.com/2dust/AndroidLibXrayLite/releases/download/v26.12.22/libv2ray.aar",
+        "6dd2e2a0d7a07713790b96109020667594db920153c5a0e924a7dbfa166330e0"),
     Triple("hev-socks5-tunnel.aar",
-        "https://github.com/heiher/hev-socks5-tunnel/releases/download/2.18.0/hev-socks5-tunnel.aar",
-        "15ec8ed121663b562c99caa5bb602d1009f24e5b09e733438b81988f12feaaab"),
+        "https://github.com/heiher/hev-socks5-tunnel/releases/download/2.21.0/hev-socks5-tunnel.aar",
+        "1bbdf035cf1185bcff63a3c8396b4949cff8cf385023d3f4d16dff786902ad34"),
 )
 
 val fetchNativeLibs by tasks.registering {

@@ -17,6 +17,19 @@ import androidx.compose.animation.slideInVertically
 import androidx.compose.animation.slideOutVertically
 import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.background
+import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.FilledTonalButton
+import androidx.compose.material.icons.outlined.Share
+import androidx.compose.material.icons.outlined.SupportAgent
+import androidx.compose.material.icons.outlined.Language
+import androidx.compose.material.icons.outlined.Campaign
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.layout.FlowRow
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.ExperimentalFoundationApi
+import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -141,7 +154,8 @@ private class Section(
 )
 
 /** How a section's header reads: its icon, the line under the title, and how much of the subscription is used. */
-private class SectionLook(val icon: ImageVector, val meta: String, val warn: Boolean, val expired: Boolean, val used: Float?)
+/** [note]: the seller's message from the panel, under the meta line. */
+private class SectionLook(val icon: ImageVector, val meta: String, val warn: Boolean, val expired: Boolean, val used: Float?, val note: String? = null)
 
 private val SectionShape = RoundedCornerShape(24.dp)
 private val TopShape = RoundedCornerShape(topStart = 24.dp, topEnd = 24.dp)
@@ -173,6 +187,9 @@ fun ServersScreen(modifier: Modifier, onPick: (Server) -> Unit, onAdd: () -> Uni
     var newGroup by remember { mutableStateOf(false) }
     var renaming by remember { mutableStateOf<ServerGroup?>(null) }
     var groupToDelete by remember { mutableStateOf<ServerGroup?>(null) }
+    // "My servers" and WARP have no record of their own: deleting them deletes their servers
+    var serversToDelete by remember { mutableStateOf<Section?>(null) }
+    var sharing by remember { mutableStateOf<Section?>(null) }
     var sortMenu by remember { mutableStateOf(false) }
     var testMenu by remember { mutableStateOf(false) }
     var finder by rememberSaveable { mutableStateOf(false) }
@@ -338,8 +355,14 @@ fun ServersScreen(modifier: Modifier, onPick: (Server) -> Unit, onAdd: () -> Uni
                             }; Unit } },
                             onInterval = sec.sub?.let { s -> { subInterval = s } },
                             onRename = sec.group?.let { g -> { renaming = g } },
+                            // Every category but Netino's own can be deleted and shared
                             onDelete = sec.group?.let { g -> { groupToDelete = g } }
-                                ?: sec.sub?.takeIf { !it.builtIn }?.let { s -> { subToDelete = s } },
+                                ?: sec.sub?.let { s -> if (s.builtIn) null else { { subToDelete = s } } }
+                                ?: if (sec.sub == null && sec.servers.isNotEmpty()) { { serversToDelete = sec } } else null,
+                            onShare = if (sec.sub?.builtIn == true || (sec.servers.isEmpty() && sec.sub == null)) null else { { sharing = sec } },
+                            // Links the panel sent with the subscription (checked when it was updated: web pages and Telegram only)
+                            onSupport = sec.sub?.supportUrl?.takeIf { it.isNotBlank() }?.let { u -> { openPanelLink(ctx, u) } },
+                            onWebPage = sec.sub?.webPageUrl?.takeIf { it.isNotBlank() }?.let { u -> { openPanelLink(ctx, u) } },
                         )
                     }
                     if (withRows) itemsIndexed(shown, key = { _, s -> "${sec.key}/${s.id}" }) { i, s ->
@@ -397,6 +420,13 @@ fun ServersScreen(modifier: Modifier, onPick: (Server) -> Unit, onAdd: () -> Uni
     groupToDelete?.let { g ->
         ConfirmDelete(stringResource(R.string.delete_group_q, g.name), onDismiss = { groupToDelete = null }) { Repository.deleteGroup(g.id) }
     }
+    serversToDelete?.let { sec ->
+        ConfirmDelete(stringResource(R.string.delete_category_q, sec.title, localDigits("${sec.servers.size}")), onDismiss = { serversToDelete = null }) {
+            commitDelete()
+            Repository.deleteServers(sec.servers.map { it.id })
+        }
+    }
+    sharing?.let { sec -> ShareSectionDialog(sec, onDismiss = { sharing = null }) }
     subInterval?.let { sub ->
         val current = subs.firstOrNull { it.id == sub.id }?.updateHours ?: sub.updateHours
         AlertDialog(
@@ -541,17 +571,19 @@ private fun sectionLook(sec: Section): SectionLook {
             }
             val warn = !expired && ((used ?: 0f) >= 0.8f || (sub.expire > 0 && msLeft < 3 * 86_400_000L))
             SectionLook(if (expired) Icons.Outlined.CloudOff else Icons.Outlined.CloudSync, parts.joinToString(" · "), warn, expired,
-                if (expired) 1f else used)
+                if (expired) 1f else used, sub.announce.ifBlank { null })
         }
     }
 }
 
 /** A section's header: tap to open or close it; its menu tests, refreshes or deletes it. */
+@OptIn(ExperimentalFoundationApi::class)
 @Composable
 private fun SectionHeader(
     sec: Section, look: SectionLook, count: Int, containsConnected: Boolean, expanded: Boolean, shape: Shape, refreshing: Boolean,
     modifier: Modifier, onToggle: () -> Unit, onTest: () -> Unit, onRefresh: (() -> Unit)?, onInterval: (() -> Unit)?,
-    onRename: (() -> Unit)?, onDelete: (() -> Unit)?,
+    onRename: (() -> Unit)?, onDelete: (() -> Unit)?, onShare: (() -> Unit)? = null,
+    onSupport: (() -> Unit)? = null, onWebPage: (() -> Unit)? = null,
 ) {
     val cs = MaterialTheme.colorScheme
     val st = MaterialTheme.status
@@ -559,8 +591,10 @@ private fun SectionHeader(
     val rotation by animateFloatAsState(if (expanded) 180f else 0f, LocalMotion.current.spec(Motion.Medium), label = "chevron")
     var menu by remember { mutableStateOf(false) }
     val expandedLabel = stringResource(if (expanded) R.string.expanded else R.string.collapsed)
-    Surface(onClick = onToggle, shape = shape, color = cs.surfaceContainer,
-        modifier = modifier.fillMaxWidth().semantics { stateDescription = expandedLabel }) {
+    // A long press opens the same menu as ⋮ (share, delete...)
+    Surface(shape = shape, color = cs.surfaceContainer,
+        modifier = modifier.fillMaxWidth().clip(shape).combinedClickable(onClick = onToggle, onLongClick = { menu = true })
+            .semantics { stateDescription = expandedLabel }) {
         Column {
             Row(Modifier.heightIn(min = 60.dp).padding(start = 16.dp, end = 4.dp, top = 10.dp, bottom = 10.dp),
                 verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
@@ -577,6 +611,13 @@ private fun SectionHeader(
                     Text(look.meta, style = MaterialTheme.typography.bodySmall.copy(fontSize = 13.sp),
                         fontWeight = if (tone != null) FontWeight.SemiBold else FontWeight.Normal, color = tone ?: cs.onSurfaceVariant,
                         maxLines = 2, overflow = TextOverflow.Ellipsis)
+                    look.note?.let { note ->
+                        Row(verticalAlignment = Alignment.Top, horizontalArrangement = Arrangement.spacedBy(6.dp), modifier = Modifier.padding(top = 2.dp)) {
+                            Icon(Icons.Outlined.Campaign, stringResource(R.string.sub_announce), Modifier.size(16.dp).padding(top = 1.dp), tint = cs.primary)
+                            Text(note, style = MaterialTheme.typography.bodySmall.copy(fontSize = 13.sp), color = cs.onSurface,
+                                maxLines = 3, overflow = TextOverflow.Ellipsis)
+                        }
+                    }
                 }
                 if (refreshing && onRefresh != null) CircularProgressIndicator(Modifier.size(18.dp), strokeWidth = 2.dp)
                 Text(localDigits("$count"), style = MaterialTheme.typography.bodySmall.copy(fontSize = 13.sp), color = cs.onSurfaceVariant)
@@ -588,6 +629,9 @@ private fun SectionHeader(
                         onRefresh?.let { MenuItem(R.string.refresh, Icons.Outlined.Refresh) { menu = false; it() } }
                         onInterval?.let { MenuItem(R.string.auto_update, Icons.Outlined.Schedule) { menu = false; it() } }
                         onRename?.let { MenuItem(R.string.rename_group, Icons.Outlined.DriveFileRenameOutline) { menu = false; it() } }
+                        onShare?.let { MenuItem(R.string.share, Icons.Outlined.Share) { menu = false; it() } }
+                        onSupport?.let { MenuItem(R.string.sub_support, Icons.Outlined.SupportAgent) { menu = false; it() } }
+                        onWebPage?.let { MenuItem(R.string.sub_web_page, Icons.Outlined.Language) { menu = false; it() } }
                         onDelete?.let {
                             DropdownMenuItem({ Text(stringResource(R.string.delete), color = cs.error) }, { menu = false; it() },
                                 leadingIcon = { Icon(Icons.Outlined.Delete, null, tint = cs.error) })
@@ -605,6 +649,12 @@ private fun SectionHeader(
             }
         }
     }
+}
+
+/** Opens a subscription's support or web page link in the browser or Telegram. */
+private fun openPanelLink(ctx: android.content.Context, url: String) {
+    runCatching { ctx.startActivity(Intent(Intent.ACTION_VIEW, android.net.Uri.parse(url)).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)) }
+        .onFailure { Toast.makeText(ctx, ctx.getString(R.string.no_app_for_link), Toast.LENGTH_SHORT).show() }
 }
 
 private fun sortLabel(s: ServerSort) = when (s) {
@@ -626,4 +676,43 @@ private fun copy(ctx: Context, text: String) {
         description.extras = android.os.PersistableBundle().apply { putBoolean("android.content.extra.IS_SENSITIVE", true) }
     })
     Toast.makeText(ctx, R.string.copied, Toast.LENGTH_SHORT).show()
+}
+
+
+/** Shares a category: its subscription link (if it has one) or its configs, as text or as a file Netino imports back. */
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+private fun ShareSectionDialog(sec: Section, onDismiss: () -> Unit) {
+    val ctx = LocalContext.current
+    val cs = MaterialTheme.colorScheme
+    val links = remember(sec) { CategoryShare.links(sec.servers) }
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        icon = { Icon(Icons.Outlined.Share, null) },
+        title = { Text(stringResource(R.string.share_title, sec.title), textAlign = TextAlign.Center) },
+        text = {
+            Column(Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                sec.sub?.let { sub ->
+                    Text(stringResource(R.string.share_sub_link), style = MaterialTheme.typography.titleSmall)
+                    Text(stringResource(R.string.share_sub_link_sub), style = MaterialTheme.typography.bodySmall, color = cs.onSurfaceVariant)
+                    FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        FilledTonalButton(onClick = { CategoryShare.shareText(ctx, sub.url); onDismiss() }) { Text(stringResource(R.string.share)) }
+                        OutlinedButton(onClick = { copy(ctx, sub.url) }) { Text(stringResource(R.string.copy)) }
+                    }
+                    HorizontalDivider(Modifier.padding(vertical = 6.dp), color = cs.outlineVariant)
+                }
+                Text(stringResource(R.string.share_configs, localDigits("${sec.servers.size}")), style = MaterialTheme.typography.titleSmall)
+                Text(stringResource(R.string.share_configs_sub), style = MaterialTheme.typography.bodySmall, color = cs.onSurfaceVariant)
+                FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    if (links.isNotEmpty()) {
+                        FilledTonalButton(onClick = { CategoryShare.shareText(ctx, links); onDismiss() }) { Text(stringResource(R.string.share_as_text)) }
+                        OutlinedButton(onClick = { copy(ctx, links) }) { Text(stringResource(R.string.copy)) }
+                    }
+                    OutlinedButton(onClick = { CategoryShare.shareFile(ctx, sec.title, sec.servers); onDismiss() }) { Text(stringResource(R.string.share_as_file)) }
+                }
+                Text(stringResource(R.string.share_secret_note), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.status.warnText)
+            }
+        },
+        confirmButton = { TextButton(onClick = onDismiss) { Text(stringResource(R.string.close)) } },
+    )
 }

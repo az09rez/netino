@@ -259,6 +259,9 @@ fun SettingsScreen(
                     ToggleRow(stringResource(R.string.auto_reconnect), s.autoReconnect, desc = stringResource(R.string.auto_reconnect_desc)) { v ->
                         Repository.updateSettings { it.copy(autoReconnect = v) }
                     }
+                    ToggleRow(stringResource(R.string.auto_test_subs), s.autoTestSubs, desc = stringResource(R.string.auto_test_subs_desc)) { v ->
+                        Repository.updateSettings { it.copy(autoTestSubs = v) }
+                    }
                     ToggleRow(stringResource(R.string.reconnect_network), s.reconnectOnNetworkChange, desc = stringResource(R.string.reconnect_network_desc)) { v ->
                         Repository.updateSettings { it.copy(reconnectOnNetworkChange = v) }
                     }
@@ -295,7 +298,8 @@ fun SettingsScreen(
                     item { AutoScheduleCard() }
                     item { NavRow(Icons.Outlined.AppShortcut, stringResource(R.string.auto_connect_apps), stringResource(R.string.auto_connect_short), onClick = openAutoConnect) }
                 }
-                "privacy" -> item {
+                "privacy" -> {
+                item {
                 SectionCard(stringResource(R.string.privacy_security)) {
                     ToggleRow(stringResource(R.string.ipv6_leak), s.blockIpv6Leak) { v -> Repository.updateSettings { it.copy(blockIpv6Leak = v) } }
                     // Needs the ads list from the optional geo files (recomposed when they change: geoUpdatedAt)
@@ -340,6 +344,10 @@ fun SettingsScreen(
                     )
                     Text(stringResource(R.string.applies_next), style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.padding(top = 6.dp))
+                }
+                // In the same item: the settings search scrolls only to rows that are laid out
+                Spacer(Modifier.size(12.dp))
+                DnsLeakCard()
                 }
                 }
                 "backup" -> item { BackupCard(onExport, onImport) }

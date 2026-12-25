@@ -515,3 +515,57 @@ fun AutoConnectScreen(onBack: () -> Unit) {
         }
     }
 }
+
+// ---------------------------------------------------------------- DNS leak test
+
+/** Which DNS servers see the sites asked for while connected (see [com.netino.vpn.core.DnsLeak]). */
+@Composable
+fun DnsLeakCard() {
+    val state by VpnController.state.collectAsStateWithLifecycle()
+    val scope = rememberCoroutineScope()
+    var running by remember { mutableStateOf(false) }
+    var outcome by remember { mutableStateOf<com.netino.vpn.service.DnsLeakCheck.Outcome?>(null) }
+    val connected = state is VpnState.Connected
+    val cs = MaterialTheme.colorScheme
+    SectionCard(stringResource(R.string.dns_leak_test)) {
+        Text(stringResource(R.string.dns_leak_desc), style = MaterialTheme.typography.bodySmall, color = cs.onSurfaceVariant,
+            modifier = Modifier.padding(bottom = 8.dp).searchTarget(stringResource(R.string.dns_leak_test)))
+        when (val o = outcome) {
+            is com.netino.vpn.service.DnsLeakCheck.Outcome.Done -> {
+                val leaks = o.result.leaks()
+                val (text, color) = when {
+                    leaks.isNotEmpty() -> stringResource(R.string.dns_leak_found, leaks.size) to cs.error
+                    o.result.dns.isEmpty() -> stringResource(R.string.dns_leak_none_seen) to cs.onSurfaceVariant
+                    else -> stringResource(R.string.dns_leak_ok) to MaterialTheme.status.good
+                }
+                Text(text, style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.SemiBold, color = color,
+                    modifier = Modifier.padding(bottom = 4.dp))
+                o.result.dns.forEach { r ->
+                    val leak = r in leaks
+                    Text(listOfNotNull(r.ip, r.country, r.asn).joinToString(" · "), style = MaterialTheme.typography.bodySmall,
+                        color = if (leak) cs.error else cs.onSurface, fontWeight = if (leak) FontWeight.SemiBold else FontWeight.Normal,
+                        modifier = Modifier.padding(vertical = 2.dp))
+                }
+                o.result.exit?.let { e ->
+                    Text(stringResource(R.string.dns_leak_exit, listOfNotNull(e.ip, e.country).joinToString(" · ")),
+                        style = MaterialTheme.typography.bodySmall, color = cs.onSurfaceVariant, modifier = Modifier.padding(top = 4.dp))
+                }
+                Spacer(Modifier.size(8.dp))
+            }
+            com.netino.vpn.service.DnsLeakCheck.Outcome.NoAnswer -> Text(stringResource(R.string.dns_leak_no_answer),
+                style = MaterialTheme.typography.bodySmall, color = cs.error, modifier = Modifier.padding(bottom = 8.dp))
+            com.netino.vpn.service.DnsLeakCheck.Outcome.NotConnected, null -> Unit
+        }
+        FilledTonalButton(
+            enabled = connected && !running,
+            onClick = {
+                running = true
+                scope.launch {
+                    outcome = com.netino.vpn.service.DnsLeakCheck.run()
+                    running = false
+                }
+            },
+            modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp),
+        ) { Text(stringResource(if (running) R.string.dns_leak_running else if (connected) R.string.dns_leak_start else R.string.speed_need_connect)) }
+    }
+}

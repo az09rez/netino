@@ -64,6 +64,7 @@ object XrayConfigBuilder {
     fun buildTunnel(
         pool: List<Server>, s: AppSettings, inbound: Inbound, hasGeoFiles: Boolean = false,
         pins: Map<String, String> = emptyMap(), probe: Inbound.Socks? = null, warpExit: Server? = null,
+        dnsTestPort: Int? = null,
     ): String {
         require(pool.isNotEmpty())
         val auto = pool.size > 1
@@ -124,6 +125,14 @@ object XrayConfigBuilder {
                         }
                         lanSniffing(s)
                     }
+                }
+                // DNS leak test: a DNS query sent here is answered exactly like one from an app in the tunnel (rule 1)
+                if (dnsTestPort != null && inbound != Inbound.None) addJsonObject {
+                    put("tag", DNS_TEST)
+                    put("listen", "127.0.0.1")
+                    put("port", dnsTestPort)
+                    put("protocol", "dokodemo-door")
+                    putJsonObject("settings") { put("address", "1.1.1.1"); put("port", 53); put("network", "udp"); put("userLevel", 8) }
                 }
                 if (probe != null && inbound != Inbound.None) addJsonObject {
                     put("tag", "probe")
@@ -276,7 +285,7 @@ object XrayConfigBuilder {
             put("outboundTag", "block")
         }
         // 1. DNS from apps -> Xray DNS module; DNS module's own queries -> proxy (DoH inside the tunnel)
-        addJsonObject { putJsonArray("inboundTag") { add(IN_TAG) }; put("port", "53"); put("outboundTag", "dns-out") }
+        addJsonObject { putJsonArray("inboundTag") { add(IN_TAG); add(DNS_TEST) }; put("port", "53"); put("outboundTag", "dns-out") }
         addJsonObject { putJsonArray("inboundTag") { add("dns-module") }; toProxy(auto) }
         // 2. Ads / trackers
         // (only tags the downloaded geosite.dat has: an unknown tag makes Xray refuse the whole config)
@@ -340,6 +349,7 @@ object XrayConfigBuilder {
         "194.0.0.0/7", "196.0.0.0/6", "200.0.0.0/5", "208.0.0.0/4", "224.0.0.0/3",
     )
 
+    const val DNS_TEST = "dns-test"
     const val LAN_SOCKS = "lan-socks"
     const val LAN_HTTP = "lan-http"
     private const val WARP_EXIT = "warp-exit"
@@ -426,7 +436,7 @@ object XrayConfigBuilder {
         val x = server.xray ?: XrayOutbound()
         when (server.protocol) {
             // Flat "settings" (address, port and the user's fields side by side): Xray 26.12.22 removed the nested
-            // vnext[] / servers[] layout, and 26.9.30 already takes the flat one. XrayConfigTest checks both.
+            // vnext[] / servers[] layout (the app ships 26.12.22; the desktop apps still 26.9.30, which takes it too). XrayConfigTest checks both.
             Protocol.VMESS -> {
                 put("protocol", "vmess")
                 putJsonObject("settings") {

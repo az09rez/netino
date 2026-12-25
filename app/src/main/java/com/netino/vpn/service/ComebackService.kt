@@ -17,8 +17,21 @@ class ComebackService : Service() {
 
     companion object {
         /** The tunnel is up: be there in case the app gets killed. */
-        fun arm(context: Context) = runCatching { context.startService(Intent(context, ComebackService::class.java)) }
-        fun disarm(context: Context) = runCatching { context.stopService(Intent(context, ComebackService::class.java)) }
+        fun arm(context: Context) = runCatching {
+            mark(context, true)
+            context.startService(Intent(context, ComebackService::class.java))
+        }
+        fun disarm(context: Context) = runCatching {
+            mark(context, false)
+            context.stopService(Intent(context, ComebackService::class.java))
+        }
+
+        // An app update stops the process with no callback, so this note outlives it: UpdateReceiver reads it
+        private fun prefs(context: Context) = context.getSharedPreferences("comeback", Context.MODE_PRIVATE)
+        private fun mark(context: Context, up: Boolean) { prefs(context).edit().putBoolean("up", up).commit() }
+        /** The tunnel was up (with reconnect on) when the app last stopped. */
+        fun wasUp(context: Context) = prefs(context).getBoolean("up", false)
+        fun forget(context: Context) = mark(context, false)
     }
 
     override fun onBind(intent: Intent?): IBinder? = null

@@ -136,6 +136,17 @@ data class Subscription(
     val expire: Long = 0,
     /** Netino's own always-on list: cannot be deleted. */
     val builtIn: Boolean = false,
+    /** From the panel's `support-url` header: where the seller answers (http(s) or tg only, see [Repository]). */
+    val supportUrl: String = "",
+    /** From the panel's `profile-web-page-url` header: the subscription's own page. */
+    val webPageUrl: String = "",
+    /** From the panel's `announce` header: the seller's message, shown on the subscription's card. */
+    val announce: String = "",
+    /**
+     * Sent as `x-hwid` so panels that limit devices accept this phone. Random and per subscription (made on its first
+     * update), so it says nothing about the phone and two panels can't tell it's the same one.
+     */
+    val hwid: String = "",
 ) {
     val hasUsage get() = total > 0 || expire > 0
     val used get() = upload + download
@@ -273,8 +284,10 @@ data class AppSettings(
     val betaUpdates: Boolean = false,
     /** How readily auto-switch moves to a better server: "calm", "balanced" or "quick" (see Failover). */
     val failoverMode: String = "balanced",
-    /** Reconnect by itself after the connection drops (not after the user disconnects). */
+    /** Reconnect by itself after the connection drops (not after the user disconnects), and after an app update. */
     val autoReconnect: Boolean = true,
+    /** After a subscription updates, test its servers in the background, so the list is sorted by real delay. */
+    val autoTestSubs: Boolean = true,
     /** After connecting, ask an echo service through the tunnel which address it sees. */
     val exitCheck: Boolean = true,
     /** Data cap: its period, size (MB), and whether reaching it disconnects (see DataCap). */

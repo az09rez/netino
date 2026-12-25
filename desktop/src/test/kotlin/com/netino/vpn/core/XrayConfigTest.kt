@@ -70,6 +70,9 @@ class XrayConfigTest {
             "WARP exit, sites, auto mode" to XrayConfigBuilder.buildTunnel(pool.take(3), AppSettings(warpExit = WarpExit.SITES), socks, warpExit = warp),
             "WARP in WARP" to XrayConfigBuilder.build(warp.copy(wgOuter = Samples.WG), AppSettings(), socks),
             "WARP without noise" to XrayConfigBuilder.build(warp, AppSettings(wgNoise = false), socks),
+            "DNS leak test port" to XrayConfigBuilder.buildTunnel(listOf(s), AppSettings(), socks, probe = probe, dnsTestPort = 20003),
+            "DNS leak test port, auto mode, Iran direct" to XrayConfigBuilder.buildTunnel(pool.take(3), AppSettings(iranDirect = true), socks,
+                probe = probe, dnsTestPort = 20003),
         ))
     }
 

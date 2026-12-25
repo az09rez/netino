@@ -19,6 +19,7 @@ class SubscriptionWorker(ctx: Context, params: WorkerParameters) : CoroutineWork
 
     override suspend fun doWork(): Result {
         Repository.refreshDueSubscriptions()
+        SubAutoTest.join()
         SubscriptionAlerts.check(applicationContext)
         // The optional Iran / ads lists: weekly, and only on Wi-Fi (they are ~25 MB)
         val s = Repository.settings.value

@@ -674,7 +674,7 @@
     <string name="failover_balanced">متعادل</string>
     <string name="failover_quick">سریع</string>
     <string name="auto_reconnect">اتصال دوباره پس از قطعی</string>
-    <string name="auto_reconnect_desc">اگر اتصال خودبه‌خود قطع شود یا اندروید نتینو را ببندد، دوباره وصل می‌شود</string>
+    <string name="auto_reconnect_desc">اگر اتصال خودبه‌خود قطع شود، اندروید نتینو را ببندد یا نتینو به‌روز شود، دوباره وصل می‌شود</string>
     <string name="beta_updates">نسخه‌های آزمایشی</string>
     <string name="beta_updates_desc">نسخه‌های تازه زودتر از بقیه پیشنهاد می‌شوند؛ ممکن است ایراد داشته باشند</string>
     <string name="update_title_beta">نسخهٔ آزمایشی %1$s نتینو آماده است</string>
@@ -701,4 +701,32 @@
     <string name="sd_live_log">رویدادهای اتصال به ترتیب زمان: وصل شدن، قطع شدن، تعویض سرور و خطاها</string>
     <string name="sd_auto_update">هر اشتراک هر چند ساعت خودش به‌روز شود. از منوی سه‌نقطهٔ همان اشتراک در صفحهٔ سرورها.</string>
     <string name="sd_cap">برای هر روز یا هر ماه یک اندازه تعیین کنید؛ نزدیک پر شدنش خبر می‌دهد</string>
+    <!-- 2.15.0: home with three buttons on top, sharing and deleting categories -->
+    <string name="home_fast">سریع‌ترین</string>
+    <string name="home_warp">WARP</string>
+    <string name="delete_category_q">«%1$s» و %2$s سرور آن حذف شود؟</string>
+    <string name="share_title">اشتراک‌گذاری «%1$s»</string>
+    <string name="share_sub_link">لینک اشتراک</string>
+    <string name="share_sub_link_sub">همان آدرسی که اضافه کردید: هر کس آن را بگیرد فهرست و به‌روزرسانی‌هایش را دارد.</string>
+    <string name="share_configs">کانفیگ‌ها (%1$s)</string>
+    <string name="share_configs_sub">همهٔ سرورهای آن، حتی اگر لینک اشتراک را دیگر ندارید. نتینو هم متن و هم فایل را وارد می‌کند.</string>
+    <string name="share_as_text">ارسال به صورت متن</string>
+    <string name="share_as_file">ارسال به صورت فایل</string>
+    <string name="share_secret_note">هر کسی این‌ها را داشته باشد می‌تواند از این سرورها استفاده کند.</string>
+    <!-- 2.16.0 -->
+    <string name="sub_announce">پیام فروشنده</string>
+    <string name="sub_support">پشتیبانی</string>
+    <string name="sub_web_page">صفحهٔ اشتراک</string>
+    <string name="no_app_for_link">برنامه‌ای در این گوشی این لینک را باز نمی‌کند</string>
+    <string name="auto_test_subs">تست سرورها بعد از به‌روزرسانی</string>
+    <string name="auto_test_subs_desc">وقتی اشتراکی به‌روز می‌شود، سرورهایش در پس‌زمینه تست و بر اساس تأخیر واقعی مرتب می‌شوند</string>
+    <string name="dns_leak_test">تست نشت DNS</string>
+    <string name="dns_leak_desc">نشان می‌دهد هنگام اتصال، کدام سرورهای DNS سایت‌هایی را که باز می‌کنید می‌بینند. فقط DNS رمزنگاری‌شدهٔ شما باید دیده شود، نه DNS اینترنت‌تان.</string>
+    <string name="dns_leak_start">شروع تست</string>
+    <string name="dns_leak_running">در حال تست…</string>
+    <string name="dns_leak_ok">نشتی نیست: فقط DNS رمزنگاری‌شده بیرون از ایران سایت‌ها را می‌بیند</string>
+    <string name="dns_leak_found">نشت: %1$d سرور DNS در ایران سایت‌های شما را می‌بیند</string>
+    <string name="dns_leak_none_seen">هیچ سروری درخواست نداد؛ دوباره امتحان کنید</string>
+    <string name="dns_leak_exit">دیده‌شده از: %1$s</string>
+    <string name="dns_leak_no_answer">سرویس تست جواب نداد. کمی بعد دوباره امتحان کنید.</string>
 </resources>
