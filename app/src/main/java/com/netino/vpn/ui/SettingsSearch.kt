@@ -124,6 +124,7 @@ private val ENTRIES: List<Entry> = buildList {
             "calm" -> R.string.failover_calm; "quick" -> R.string.failover_quick; else -> R.string.failover_balanced
         })
     }, at = { if (it.autoSwitch) R.string.failover_mode else R.string.auto_switch }))
+    add(row("connection", conn, R.string.auto_test_subs, R.string.auto_test_subs_desc, "تست خودکار,تست بعد از آپدیت,مرتب سازی,پینگ,اشتراک,auto test,sort,ping,subscription", onOff { it.autoTestSubs }))
     add(row("connection", conn, R.string.auto_reconnect, R.string.auto_reconnect_desc, "قطع شدن,قطعی,جلوگیری از قطع شدن,وصل شدن دوباره,پایداری,reconnect,drop,disconnect,keep alive", onOff { it.autoReconnect }))
     add(row("connection", conn, R.string.reconnect_network, R.string.reconnect_network_desc, "تغییر شبکه,وای‌فای,دیتا,اینترنت همراه,wifi,mobile data,network change", onOff { it.reconnectOnNetworkChange }))
     add(row("connection", conn, R.string.bypass_lan, R.string.bypass_lan_desc, "لن,شبکه داخلی,پرینتر,چاپگر,مودم,روتر,کروم‌کست,lan,local network,printer,router,chromecast", onOff { it.bypassLan }))
@@ -182,6 +183,7 @@ private val ENTRIES: List<Entry> = buildList {
     add(row("privacy", privacy, R.string.app_lock, R.string.app_lock_desc, "قفل,رمز,پسورد,اثر انگشت,پین,lock,password,fingerprint,biometric,pin", onOff { it.appLock }))
     add(row("privacy", privacy, R.string.secure_dns, R.string.sd_secure_dns, "دی ان اس,دی‌ان‌اس امن,dns,doh,dns over https,cloudflare,quad9,google,1.1.1.1", { _, s -> DNS_OPTIONS.firstOrNull { it.second == s.dns }?.first }))
     add(row("privacy", privacy, R.string.share_results, R.string.share_results_desc, "ارسال نتایج,ناشناس,آمار,anonymous,statistics,telemetry", onOff { it.shareResults == true }))
+    add(row("privacy", privacy, R.string.dns_leak_test, R.string.dns_leak_desc, "نشت دی ان اس,نشتی dns,لیک,تست dns,dns leak,leak test,resolver", at = { R.string.dns_leak_test }))
     add(row("privacy", privacy, R.string.exit_check, R.string.exit_check_desc, "آی پی من,ایپی,موقعیت,کشور,my ip,exit ip,location,country,ipwho", onOff { it.exitCheck }))
     add(row("privacy", privacy, R.string.kill_switch, R.string.kill_switch_desc, "کیل سوییچ,کیل سوئیچ,کلید قطع,قطع امن,قطع شدن,همیشه روشن,kill switch,always on,lockdown,block without vpn"))
 

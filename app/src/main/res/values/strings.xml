@@ -683,7 +683,7 @@
     <string name="failover_balanced">Balanced</string>
     <string name="failover_quick">Quick</string>
     <string name="auto_reconnect">Reconnect after a drop</string>
-    <string name="auto_reconnect_desc">If the connection drops by itself, or Android closes Netino, it comes back</string>
+    <string name="auto_reconnect_desc">If the connection drops by itself, Android closes Netino, or Netino is updated, it comes back</string>
     <string name="beta_updates">Test versions</string>
     <string name="beta_updates_desc">New versions are offered before everyone else gets them; they may have problems</string>
     <string name="update_title_beta">Test version %1$s of Netino is available</string>
@@ -722,4 +722,20 @@
     <string name="share_as_text">Send as text</string>
     <string name="share_as_file">Send as file</string>
     <string name="share_secret_note">Anyone who has these can use the servers.</string>
+    <!-- 2.16.0 -->
+    <string name="sub_announce">Message from the seller</string>
+    <string name="sub_support">Support</string>
+    <string name="sub_web_page">Subscription page</string>
+    <string name="no_app_for_link">No app on this phone opens this link</string>
+    <string name="auto_test_subs">Test servers after an update</string>
+    <string name="auto_test_subs_desc">When a subscription updates, its servers are tested in the background and sorted by real delay</string>
+    <string name="dns_leak_test">DNS leak test</string>
+    <string name="dns_leak_desc">Checks which DNS servers see the sites you open while connected. Only your encrypted DNS should show, not your internet provider\'s.</string>
+    <string name="dns_leak_start">Test for DNS leaks</string>
+    <string name="dns_leak_running">Testing…</string>
+    <string name="dns_leak_ok">No leak: only encrypted DNS outside Iran sees your sites</string>
+    <string name="dns_leak_found">Leak: DNS servers in Iran see your sites (%1$d)</string>
+    <string name="dns_leak_none_seen">No DNS server asked: try again</string>
+    <string name="dns_leak_exit">Seen from: %1$s</string>
+    <string name="dns_leak_no_answer">The test service didn\'t answer. Try again in a moment.</string>
 </resources>

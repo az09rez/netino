@@ -110,6 +110,8 @@ object VpnController {
     /** Phases, attempts, the one cancellable activity and the exclusive section (see [Machine]). */
     val machine = Machine(scope)
     private val searching get() = machine.running != null
+    /** Looking for a server to connect to (background tests wait for it). */
+    val isSearching get() = searching
     private val reconnectPolicy = ReconnectPolicy()
 
     /** An automatic reconnect after a drop: try [attempt] of [max], at [at] (wall clock). */

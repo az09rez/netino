@@ -102,6 +102,13 @@
 
         <receiver android:name=".service.DisconnectReceiver" android:exported="false" />
 
+        <!-- Netino was updated while connected: connect again (see UpdateReceiver) -->
+        <receiver android:name=".service.UpdateReceiver" android:exported="false">
+            <intent-filter>
+                <action android:name="android.intent.action.MY_PACKAGE_REPLACED" />
+            </intent-filter>
+        </receiver>
+
         <!-- Home-screen widget -->
         <receiver android:name=".service.NetinoWidget" android:exported="false">
             <intent-filter>
