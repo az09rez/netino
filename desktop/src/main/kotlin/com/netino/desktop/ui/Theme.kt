@@ -2,7 +2,9 @@ package com.netino.desktop.ui
 
 import androidx.compose.animation.core.CubicBezierEasing
 import androidx.compose.animation.core.Easing
+import androidx.compose.foundation.background
 import androidx.compose.foundation.isSystemInDarkTheme
+import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Shapes
@@ -27,7 +29,6 @@ import androidx.compose.ui.unit.Density
 import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
-import com.netino.vpn.data.PingKind
 
 // Same palette as the Android app
 val BrandBlue = Color(0xFF1E88E5)
@@ -129,12 +130,12 @@ private val AppTypography = Typography().run {
         fontSize = size?.sp ?: fontSize, lineHeight = line?.sp ?: lineHeight, fontWeight = w ?: fontWeight,
     )
     copy(
-        displayLarge = displayLarge.v(), displayMedium = displayMedium.v(), displaySmall = displaySmall.v(30, 40, FontWeight.Bold),
+        displayLarge = displayLarge.v(), displayMedium = displayMedium.v(), displaySmall = displaySmall.v(34, 44, FontWeight.Bold),
         headlineLarge = headlineLarge.v(w = FontWeight.Bold), headlineMedium = headlineMedium.v(w = FontWeight.Bold),
         headlineSmall = headlineSmall.v(24, 34, FontWeight.SemiBold),
-        titleLarge = titleLarge.v(22, 30, FontWeight.Bold), titleMedium = titleMedium.v(18, 26, FontWeight.SemiBold),
+        titleLarge = titleLarge.v(22, 32, FontWeight.Bold), titleMedium = titleMedium.v(18, 26, FontWeight.SemiBold),
         titleSmall = titleSmall.v(15, 22, FontWeight.SemiBold),
-        bodyLarge = bodyLarge.v(15, 24), bodyMedium = bodyMedium.v(14, 21), bodySmall = bodySmall.v(13, 19),
+        bodyLarge = bodyLarge.v(17, 27), bodyMedium = bodyMedium.v(15, 23), bodySmall = bodySmall.v(13, 19),
         labelLarge = labelLarge.v(15, 22, FontWeight.SemiBold), labelMedium = labelMedium.v(13, 18, FontWeight.SemiBold),
         labelSmall = labelSmall.v(11, 16, FontWeight.Medium),
     )
@@ -168,19 +169,7 @@ fun formatBytes(b: Long): String = when {
     else -> "$b B"
 }
 
-fun formatSpeed(bps: Long): String = formatBytes(bps) + "/s"
-
 fun formatDuration(ms: Long): String {
     val s = ms / 1000
     return "%02d:%02d:%02d".format(s / 3600, (s / 60) % 60, s % 60)
-}
-
-fun pingColor(ms: Long, kind: PingKind = PingKind.TCP): Color {
-    if (ms < 0) return if (ms == -1L) Color.Gray else Bad
-    val (good, ok) = if (kind == PingKind.REAL) 600L to 1500L else 200L to 500L
-    return when {
-        ms <= good -> Good
-        ms <= ok -> Warn
-        else -> Bad
-    }
 }

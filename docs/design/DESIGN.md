@@ -117,45 +117,34 @@ headers) are **28dp**; others 24dp, inline 18–20dp. Directional icons (chevron
 | Snackbar | M3 `Snackbar` with "Undo" after delete / connection-type change. |
 | Dialogs | `AlertDialog` (icon, title, text, confirm/dismiss). Emergency dialog shows numbered steps with state. |
 | Bottom bar (Android) | 4 tabs: Home `shield`, Servers `dns`, Usage `data_usage`, Settings `settings`. Icons 28dp, indicator 72×36, labels 14sp (capped at 130% font scale). M3 `NavigationBarItem` has a fixed 64×32 indicator, so build a custom item. |
-| Navigation (Windows) | See "Windows app" below: 4 sections, adaptive side menu / rail / bottom bar. |
-| Connection type (Windows home + settings) | `SingleChoiceSegmentedButtonRow`: System proxy / Full tunnel (with `shield_person`). Choosing full tunnel without admin opens "Full tunnel needs admin access" → "Restart as admin". |
+| Navigation (Windows) | The Android bottom bar in a small window, a rail in a medium one, a side menu in a large one. See "Windows app" below. |
+| Connection type (Windows settings) | Two radio cards (`ModeCard`): System proxy / Full tunnel (with `shield_person`). Choosing full tunnel without admin opens "Full tunnel needs admin access" → "Restart as admin". |
 | Starred servers | Star `IconToggleButton` per row in the server sheet; starred rows sort first. |
 
 ## Windows app
 
 Minimal, one task per screen, every option reachable by keyboard and search.
 
-Implemented in Windows 2.15.0: `ui/Shell.kt` (`AppShell`: `SideNav` / `BottomNav`, `TopBar`, `CommandPalette`),
-`ui/HomeScreen.kt`, `ui/ServersScreen.kt` (`ServerDetail`), `ui/SettingsScreen.kt` (`SETTINGS_CATS`, `settingCards`).
-The server finder, tunnel status and quality score from 2.13–2.14 are kept: the finder is an action in search
-everywhere, the tunnel status sits in Home › Connection details. Text size and reduce motion are `Prefs.textScaleFlow`
-and `Prefs.reduceMotionFlow`, passed to `AppTheme`.
+Since Windows 3.1.0 the app has the Android app's structure: where the `W-*` canvases
+differ from the Android app, **the Android app wins**. Order, sizes, spacing and icons come from the `A-*` canvases
+and `app/.../ui/`; a change there is repeated here.
 
-- **Four sections, same as Android:** Home `shield`, Servers `dns`, Usage `data_usage`, Settings
-  `settings`. Tools now live in Settings (Anti-filtering, Backup, Privacy); the log is Settings ›
-  Troubleshooting.
-- **Adaptive navigation by window width:**
-  ≥ 1024px side menu 232px (icon 26 + label, connection status card at the bottom);
-  640–1023px icon rail 80px (label under icon, 12sp);
-  < 640px bottom bar. Content sits on a `surfaceContainerLowest` panel with a 12dp start-top corner
-  next to the navigation.
-- **Search everywhere:** a search field in the title bar (Ctrl+K) opens a command palette that
-  finds actions (connect, fastest, WARP, test all, paste server) and any setting, with its path
-  ("Settings › Connection"). Settings also has its own search that lists matching rows from
-  every category, changeable in place.
-- **Home:** one centered column, max 560px: connect button (168dp, 136dp narrow), status, the
-  connection-type segmented control (proxy / full tunnel, admin dialog), current server,
-  Fastest + WARP, emergency link. Connection details (speeds, data, speed test) are collapsed.
-  Shortcut hints at the bottom (Ctrl+Alt+N, Ctrl+K, F1).
-- **Servers:** list + detail panel (≥ 1100px; below that the panel opens as its own view).
-  Filter chips (All, My servers, Netino free, Subscriptions, Groups, WARP) instead of many
-  headers; sticky group headers; rows show only avatar, name, address, latency. Actions
-  (connect, QR, share, group, edit, delete) live in the detail panel, not on every row.
-- **Usage:** period segmented control, auto-fit tiles, 30-day chart, daily table.
-- **Settings:** category list (becomes a scrolling chip row under 900px) + rows of
-  label / one-line hint / control. Categories: Appearance and accessibility (language, theme,
-  text size, reduce motion), Connection, Anti-filtering and WARP, Direct route, Share with
-  devices, Privacy and notifications, Backup, Troubleshooting, About and updates.
+- **Shell (`ui/Shell.kt`, `ui/Adaptive.kt`):** four tabs (Home `shield`, Servers `dns`, Usage `data_usage`,
+  Settings `settings`). Since 3.1.1 the navigation follows the window's width (`navKind`): below 640dp the bottom
+  bar, below 1100dp a rail of 92dp at the start side, above that a side menu of 236dp with search and the
+  connection's state. `Esc` goes one step back.
+- **Two panes (`twoPanes`):** a page with 780dp or more for itself (times the text size) shows two parts side by
+  side: Home (connection | servers), Servers (two rows of servers), Usage, Settings (pages | the open page). Narrower,
+  one centred column of at most 640dp. Resizing keeps the scroll position and what is open.
+- **Window:** opens phone-shaped (460×820), smallest size 360×480. Every page scrolls and shows a slim scroll bar
+  (`PageBar`); chip rows move with the mouse wheel (`ChipRow`); sheets open at full height (`NetinoSheet`); the text
+  of a dialog scrolls while its buttons stay in sight (`AppDialog`); a `Segmented` whose labels don't fit becomes a
+  list. The connect button shrinks on low windows (`ConnectSize`).
+- **Home, Servers, Usage:** as on Android. A server's actions are in its row menu (also right click).
+- **Settings (`SETTINGS_CATS`):** the Android pages in the Android order. Only on the desktop: the connection type
+  (system proxy / full tunnel), first on Smart connection.
+- **Search everywhere:** `Ctrl+K` opens a palette of actions and settings. A new setting needs a line in
+  `ui/SettingsIndex.kt`, with its row's exact label, to be found.
 - **Tray:** flyout with connect toggle, server, Fastest, WARP, Show Netino, Quit.
 - **Accessibility:** visible 2px focus ring (`primary`, 2px offset) on everything; pointer targets
   ≥ 40px; every icon-only button has a tooltip and an accessible name; full keyboard order follows

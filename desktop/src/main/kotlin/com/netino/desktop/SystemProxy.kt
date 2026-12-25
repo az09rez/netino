@@ -112,7 +112,7 @@ object SystemProxy {
         apply(Setting(TYPE_DIRECT or TYPE_PROXY, ours, if (bypassLan) BYPASS else BYPASS_SELF, null))
         Store.write("proxy_ours", ours)
         val now = current()
-        check(now != null && now.proxyOn && now.server == ours) { "the Windows proxy setting didn't change" }
+        check(now != null && now.proxyOn && now.server == ours) { L.t("تنظیم پراکسی ویندوز عوض نشد؛ شاید برنامهٔ دیگری آن را نگه داشته است", "The Windows proxy setting didn't change; another program may be holding it") }
     }
 
     /** Puts back what was there before (only if the setting still points at Netino). */

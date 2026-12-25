@@ -1,16 +1,23 @@
 package com.netino.desktop.ui
 
-import androidx.compose.foundation.BorderStroke
+import androidx.compose.animation.AnimatedContent
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.expandHorizontally
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.shrinkHorizontally
+import androidx.compose.animation.slideInVertically
+import androidx.compose.animation.slideOutVertically
+import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
-import androidx.compose.foundation.horizontalScroll
-import androidx.compose.foundation.rememberScrollState
-import androidx.compose.foundation.verticalScroll
-import androidx.compose.foundation.selection.selectable
-import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -21,15 +28,23 @@ import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.itemsIndexed
+import androidx.compose.foundation.lazy.rememberLazyListState
+import androidx.compose.foundation.rememberScrollbarAdapter
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.material3.AlertDialog
-import androidx.compose.material3.Button
+import androidx.compose.material3.ButtonDefaults
+import androidx.compose.material3.Checkbox
+import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.DropdownMenu
+import androidx.compose.material3.DropdownMenuItem
+import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
+import androidx.compose.material3.IconButtonDefaults
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
@@ -39,546 +54,595 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.foundation.layout.FlowRow
-import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.draw.rotate
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.graphics.RectangleShape
-import androidx.compose.ui.platform.LocalLayoutDirection
-import androidx.compose.ui.text.font.FontFamily
+import androidx.compose.ui.graphics.Shape
+import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.input.key.Key
+import androidx.compose.ui.input.key.KeyEventType
+import androidx.compose.ui.input.key.key
+import androidx.compose.ui.input.key.onPreviewKeyEvent
+import androidx.compose.ui.input.key.type
+import androidx.compose.ui.semantics.LiveRegionMode
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.liveRegion
+import androidx.compose.ui.semantics.selected
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
-import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
-import com.netino.desktop.ConnState
 import com.netino.desktop.ConfigFiles
+import com.netino.desktop.ConnState
 import com.netino.desktop.Controller
 import com.netino.desktop.L
+import com.netino.desktop.Platform
+import com.netino.desktop.Problems
+import com.netino.desktop.ui.NIcons
 import com.netino.vpn.core.Warp
-import com.netino.vpn.data.LinkParser
+import com.netino.vpn.data.PingKind
 import com.netino.vpn.data.Repository
 import com.netino.vpn.data.Server
+import com.netino.vpn.data.ServerGroup
 import com.netino.vpn.data.ServerSort
-import com.netino.vpn.data.SubscriptionError
-import kotlinx.coroutines.Dispatchers
+import com.netino.vpn.data.Subscription
+import java.io.File
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.map
+import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
-import kotlinx.coroutines.withContext
-import java.awt.Toolkit
-import java.awt.datatransfer.DataFlavor
 
-/** One section of the list: manual servers, WARP, or a subscription. */
-private data class Section(val key: String, val title: String, val subId: String?, val servers: List<Server>, val builtIn: Boolean = false, val groupId: String? = null)
+/** Real delay first (lowest wins), then quick-ping results, then untested, then failed. */
+private fun pingRank(s: Server) = when {
+    s.lastPingMs > 0 && s.pingKind == PingKind.REAL -> 0
+    s.lastPingMs > 0 -> 1
+    s.lastPingMs == -1L -> 2
+    else -> 3
+}
 
-private val Top = RoundedCornerShape(topStart = 18.dp, topEnd = 18.dp)
-private val Bottom = RoundedCornerShape(bottomStart = 18.dp, bottomEnd = 18.dp)
-private val Whole = RoundedCornerShape(18.dp)
+private val UPDATE_HOURS = listOf(0, 1, 6, 12, 24)
 
-@OptIn(androidx.compose.foundation.layout.ExperimentalLayoutApi::class)
+/** One collapsible section of the list. */
+private class Section(
+    val key: String, val title: String, val servers: List<Server>,
+    val sub: Subscription? = null, val group: ServerGroup? = null,
+)
+
+/** How a section's header reads: its icon, the line under the title, and how much of the subscription is used. */
+private class SectionLook(val icon: ImageVector, val meta: String, val warn: Boolean, val expired: Boolean, val used: Float?)
+
+private val SectionShape = RoundedCornerShape(24.dp)
+private val TopShape = RoundedCornerShape(topStart = 24.dp, topEnd = 24.dp)
+private val BottomShape = RoundedCornerShape(bottomStart = 24.dp, bottomEnd = 24.dp)
+
 @Composable
 fun ServersScreen(onMessage: (String) -> Unit) {
     val servers by Repository.servers.collectAsState()
     val subs by Repository.subscriptions.collectAsState()
+    val groups by Repository.groups.collectAsState()
     val settings by Repository.settings.collectAsState()
-    val search by Controller.search.collectAsState()
     val state by Controller.state.collectAsState()
-    val scope = rememberCoroutineScope()
-    val cs = MaterialTheme.colorScheme
-    var refreshing by remember { mutableStateOf(false) }
-    var query by remember { mutableStateOf("") }
-    var filter by remember { mutableStateOf("all") }
-    var detailOpen by remember { mutableStateOf(false) }
-
-    val groups by Repository.groups.collectAsState()
-    val sections = remember(servers, subs, groups) {
-        val bySub = servers.groupBy { it.subscriptionId }
-        buildList {
-            // Groups first: the user's own picks (a server can be in several, and stays in its subscription too)
-            groups.forEach { g -> add(Section("g:${g.id}", L.t("گروه: ", "Group: ") + g.name, null, Repository.groupServers(g, servers), groupId = g.id)) }
-            bySub[null]?.let { add(Section("manual", L.t("سرورهای من", "My servers"), null, it)) }
-            bySub[Warp.SUB]?.let { add(Section("warp", "WARP", Warp.SUB, it)) }
-            subs.forEach { s -> add(Section(s.id, if (s.builtIn) L.t("کانفیگ‌های رایگان نتینو", "Netino free configs") else L.t("اشتراک: ", "Subscription: ") + s.name.ifBlank { s.url },
-                s.id, bySub[s.id].orEmpty(), s.builtIn)) }
-        }
-    }
-    // The chips: one kind of source at a time, instead of scrolling past every section
-    val filters = listOf("all" to L.t("همه", "All"), "manual" to L.t("سرورهای من", "My servers"), "free" to L.t("رایگان نتینو", "Netino free"),
-        "subs" to L.t("اشتراک‌ها", "Subscriptions"), "groups" to L.t("گروه‌ها", "Groups"), "warp" to "WARP")
-    fun inFilter(sec: Section) = when (filter) {
-        "manual" -> sec.key == "manual"
-        "free" -> sec.builtIn
-        "subs" -> sec.subId != null && sec.subId != Warp.SUB && !sec.builtIn
-        "groups" -> sec.groupId != null
-        "warp" -> sec.key == "warp"
-        else -> true
-    }
-    val shown: (List<Server>) -> List<Server> = { l ->
-        l.filter { query.isBlank() || it.name.contains(query, true) || it.address.contains(query, true) }
-            .let { m ->
-                when (settings.serverSort) {
-                    ServerSort.DEFAULT -> m
-                    ServerSort.PING -> m.sortedBy { if (it.lastPingMs > 0) it.lastPingMs else Long.MAX_VALUE }
-                    ServerSort.NAME -> m.sortedBy { it.name.lowercase() }
-                }
-            }
-    }
     val connectedId = (state as? ConnState.Connected)?.server?.id
-    val selected = servers.firstOrNull { it.id == settings.selectedServerId }
-
-    BoxWithConstraints(Modifier.fillMaxSize()) {
-        val twoPane = maxWidth >= 900.dp
-        Row(Modifier.fillMaxSize()) {
-            Column(Modifier.weight(1f).fillMaxHeight()) {
-                FlowRow(Modifier.fillMaxWidth().padding(start = 24.dp, end = 24.dp, top = 20.dp, bottom = 8.dp), verticalArrangement = Arrangement.spacedBy(8.dp),
-                    horizontalArrangement = Arrangement.spacedBy(8.dp), itemVerticalAlignment = Alignment.CenterVertically) {
-                    PageTitle(L.t("سرورها", "Servers"), Modifier.weight(1f).padding(end = 8.dp))
-                    SearchField(query, { query = it }, L.t("فیلتر نام یا آدرس", "Filter by name or address"), Modifier.width(220.dp))
-                    TestAllButton(search?.takeIf { it.stage == 1 }?.let { it.done to it.total }) {
-                        if (search != null) Controller.cancelSearch() else Controller.testServers(servers.filter { it.subscriptionId != Warp.SUB })
-                    }
-                    ListMenu(settings.serverSort, idle = search == null, onQuick = { Controller.testServers(servers.filter { it.subscriptionId != Warp.SUB }, real = false) })
-                    IconButton(onClick = {
-                        refreshing = true
-                        scope.launch { Repository.refreshAllSubscriptions(); refreshing = false; onMessage(L.t("اشتراک‌ها به‌روز شد", "Subscriptions updated")) }
-                    }, enabled = !refreshing && subs.isNotEmpty()) { Icon(NIcons.Refresh, L.t("به‌روزرسانی اشتراک‌ها", "Update subscriptions"), tint = cs.onSurfaceVariant) }
-                    Button(onClick = { Ui.addOpen.value = true }, modifier = Modifier.height(40.dp), contentPadding = PaddingValues(horizontal = 16.dp)) {
-                        Icon(NIcons.Add, null, Modifier.size(20.dp)); Spacer(Modifier.width(6.dp)); Text(L.t("افزودن", "Add"))
-                    }
-                }
-                Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()).padding(horizontal = 24.dp, vertical = 4.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    filters.forEach { (key, label) ->
-                        androidx.compose.material3.FilterChip(filter == key, onClick = { filter = key }, label = { Text(label, maxLines = 1) }, shape = RoundedCornerShape(16.dp))
-                    }
-                }
-                if (servers.isEmpty() && subs.isEmpty()) {
-                    Text(L.t("هنوز سروری نیست. لینک کانفیگ یا اشتراک را کپی کنید و «افزودن» را بزنید (Ctrl+N).",
-                        "No servers yet. Copy a config or subscription link and press Add (Ctrl+N)."), color = cs.onSurfaceVariant, modifier = Modifier.padding(24.dp))
-                }
-                LazyColumn(Modifier.weight(1f).fillMaxWidth(), contentPadding = PaddingValues(start = 24.dp, end = 24.dp, top = 8.dp, bottom = 20.dp)) {
-                    var first = true
-                    sections.filter(::inFilter).forEach { sec ->
-                        val list = shown(sec.servers)
-                        if (query.isNotBlank() && list.isEmpty()) return@forEach
-                        val collapsed = query.isBlank() && sec.key in settings.collapsed
-                        val withRows = !collapsed && list.isNotEmpty()
-                        val top = if (first) 0.dp else 12.dp
-                        first = false
-                        item(key = "h:" + sec.key) {
-                            SectionHeader(sec, collapsed, if (withRows) Top else Whole, Modifier.padding(top = top),
-                                onToggle = { Repository.toggleCollapsed(sec.key) },
-                                // WARP servers that no longer answer are removed, as on the phone: they are free to make again
-                                onTest = {
-                                    if (sec.key == "warp") Controller.checkWarpServers { ok, gone ->
-                                        onMessage(L.t("${localDigits("$ok")} سالم • ${localDigits("$gone")} پاک شد", "$ok working • $gone removed"))
-                                    } else Controller.testServers(sec.servers)
-                                },
-                                onRefresh = sec.subId?.takeIf { it != Warp.SUB }?.let { id ->
-                                    val refresh: () -> Unit = {
-                                        scope.launch { Repository.refreshSubscription(id).onFailure { onMessage(subscriptionError(it)) } }
-                                    }
-                                    refresh
-                                },
-                                onDelete = when {
-                                    sec.groupId != null -> ({ Repository.deleteGroup(sec.groupId) })
-                                    sec.builtIn -> null
-                                    sec.subId == null || sec.subId == Warp.SUB -> ({ Repository.deleteServers(sec.servers.map { it.id }) })
-                                    else -> ({ Repository.deleteSubscription(sec.subId) })
-                                },
-                            )
-                        }
-                        // Keys per section: a server in a group is listed twice
-                        if (withRows) itemsIndexed(list, key = { _, s -> sec.key + "/" + s.id }) { i, s ->
-                            ServerRow(s, selected = s.id == settings.selectedServerId, connected = s.id == connectedId,
-                                testing = search != null && s.lastPingMs == -1L,
-                                shape = if (i == list.lastIndex) Bottom else RectangleShape,
-                                onSelect = { Repository.select(s.id); if (!twoPane) detailOpen = true },
-                                onMessage = onMessage)
-                        }
-                    }
-                }
-            }
-            // Everything about the selected server in one place, instead of buttons on every row
-            if (twoPane) {
-                androidx.compose.material3.VerticalDivider(color = cs.outlineVariant)
-                Box(Modifier.width(340.dp).fillMaxHeight().verticalScroll(rememberScrollState())) {
-                    if (selected != null) ServerDetail(selected, selected.id == connectedId, onMessage)
-                    else Text(L.t("سروری را از فهرست انتخاب کنید.", "Pick a server from the list."), color = cs.onSurfaceVariant, modifier = Modifier.padding(24.dp))
-                }
-            }
-        }
-    }
-    if (detailOpen && selected != null) AlertDialog(
-        onDismissRequest = { detailOpen = false },
-        confirmButton = { TextButton(onClick = { detailOpen = false }) { Text(L.t("بستن", "Close")) } },
-        text = { ServerDetail(selected, selected.id == connectedId, onMessage, padding = 0) },
-    )
-}
-
-/** The selected server: who it is, its address and delay, connect, and everything else that can be done with it. */
-@Composable
-private fun ServerDetail(s: Server, connected: Boolean, onMessage: (String) -> Unit, padding: Int = 24) {
-    val cs = MaterialTheme.colorScheme
-    var qr by remember { mutableStateOf(false) }
-    var confirm by remember { mutableStateOf(false) }
-    val link = remember(s) { Repository.serverLink(s) }
+    // While connected or connecting a click moves to that server; otherwise it only chooses it
+    val onPick = { s: Server -> if (state is ConnState.Connected || state is ConnState.Connecting) Controller.connect(s) else Repository.select(s.id) }
+    val onConnect = { s: Server -> Controller.connect(s) }
     val search by Controller.search.collectAsState()
-    Column(Modifier.fillMaxWidth().padding(padding.dp), verticalArrangement = Arrangement.spacedBy(14.dp)) {
-        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(14.dp)) {
-            ServerAvatar(s.protocol, 56)
-            Column(Modifier.weight(1f)) {
-                Text(s.name, style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold, maxLines = 2, overflow = TextOverflow.Ellipsis)
-                Text(s.protocol.label.lowercase() + (if (connected) L.t(" · متصل", " · connected") else ""), style = MaterialTheme.typography.bodySmall,
-                    color = if (connected) MaterialTheme.status.goodText else cs.onSurfaceVariant)
-            }
-        }
-        Surface(shape = RoundedCornerShape(12.dp), color = cs.surfaceContainer) {
-            Row(Modifier.padding(start = 12.dp, end = 4.dp), verticalAlignment = Alignment.CenterVertically) {
-                CompositionLocalProvider(LocalLayoutDirection provides LayoutDirection.Ltr) {
-                    Text("${s.address}:${s.port}", fontFamily = FontFamily.Monospace, fontSize = 13.sp, maxLines = 1, overflow = TextOverflow.Ellipsis,
-                        modifier = Modifier.weight(1f))
-                }
-                HeaderIcon(NIcons.ContentCopy, L.t("کپی آدرس", "Copy address"), cs.onSurfaceVariant) { Qr.copy("${s.address}:${s.port}"); onMessage(L.t("کپی شد", "Copied")) }
-            }
-        }
-        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-            Text(L.t("تأخیر", "Delay"), style = MaterialTheme.typography.bodyMedium, color = cs.onSurfaceVariant, modifier = Modifier.weight(1f))
-            PingPill(s, testing = search != null && s.lastPingMs == -1L)
-            TextButton(onClick = { Controller.testServers(listOf(s)) }, enabled = search == null) { Text(L.t("تست", "Test")) }
-        }
-        if (connected) androidx.compose.material3.FilledTonalButton(onClick = { Controller.disconnect() }, modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp),
-            shape = RoundedCornerShape(14.dp)) { Icon(NIcons.PowerSettingsNew, null); Spacer(Modifier.width(8.dp)); Text(L.t("قطع اتصال", "Disconnect"), fontWeight = FontWeight.SemiBold) }
-        else Button(onClick = { Controller.connect(s) }, modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp), shape = RoundedCornerShape(14.dp)) {
-            Icon(NIcons.PowerSettingsNew, null); Spacer(Modifier.width(8.dp)); Text(L.t("اتصال به این سرور", "Connect to this server"), fontWeight = FontWeight.SemiBold)
-        }
-        Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
-            if (link.isNotBlank()) {
-                OutlinedButton(onClick = { qr = true }, modifier = Modifier.weight(1f).heightIn(min = 44.dp), border = BorderStroke(1.dp, cs.outlineVariant)) {
-                    Icon(NIcons.QrCode2, null, Modifier.size(18.dp)); Spacer(Modifier.width(6.dp)); Text("QR", color = cs.onSurface)
-                }
-                OutlinedButton(onClick = { Qr.copy(link); onMessage(L.t("لینک کپی شد", "Link copied")) }, modifier = Modifier.weight(1f).heightIn(min = 44.dp),
-                    border = BorderStroke(1.dp, cs.outlineVariant)) {
-                    Icon(NIcons.Share, null, Modifier.size(18.dp)); Spacer(Modifier.width(6.dp)); Text(L.t("کپی لینک", "Copy link"), color = cs.onSurface, maxLines = 1)
-                }
-            }
-            GroupMenu(s)
-        }
-        // A WireGuard / WARP server as the .conf file its own app reads
-        val conf = remember(s) { ConfigFiles.wireGuardFiles(s) }
-        if (conf.isNotEmpty()) TextButton(onClick = {
-            val folder = pickFolder(System.getProperty("user.home"), L.t("ذخیرهٔ فایل وایرگارد در", "Save the WireGuard file in")) ?: return@TextButton
-            // Never over a file that is already there
-            runCatching { conf.map { (n, t) -> freeName(java.io.File(folder), n).apply { writeText(t) } } }
-                .onSuccess { com.netino.desktop.Platform.reveal(it.first()); onMessage(L.t("ذخیره شد: ", "Saved: ") + it.joinToString { f -> f.name }) }
-                .onFailure { onMessage(L.t("ذخیره نشد: ${it.message}", "Couldn't save: ${it.message}")) }
-        }) { Icon(NIcons.Folder, null, Modifier.size(18.dp)); Spacer(Modifier.width(6.dp)); Text(L.t("ذخیرهٔ فایل ‎.conf", "Save as .conf")) }
-        TextButton(onClick = { confirm = true }) {
-            Icon(NIcons.Delete, null, Modifier.size(18.dp), tint = cs.error); Spacer(Modifier.width(6.dp)); Text(L.t("حذف سرور", "Delete server"), color = cs.error)
-        }
-    }
-    if (qr) QrDialog(s.name, link, L.t("با Netino یا v2rayNG روی گوشی اسکن کنید.", "Scan it with Netino or v2rayNG on the phone.")) { qr = false }
-    if (confirm) AlertDialog(
-        onDismissRequest = { confirm = false },
-        title = { Text(L.t("حذف «${s.name}»؟", "Delete \"${s.name}\"?")) },
-        confirmButton = { TextButton(onClick = { confirm = false; Repository.deleteServer(s.id) }) { Text(L.t("حذف", "Delete"), color = cs.error) } },
-        dismissButton = { TextButton(onClick = { confirm = false }) { Text(L.t("انصراف", "Cancel")) } },
-    )
-}
-
-@Composable
-private fun SectionHeader(sec: Section, collapsed: Boolean, shape: androidx.compose.ui.graphics.Shape, modifier: Modifier, onToggle: () -> Unit,
-                          onTest: () -> Unit, onRefresh: (() -> Unit)?, onDelete: (() -> Unit)?) {
-    val cs = MaterialTheme.colorScheme
-    var confirm by remember { mutableStateOf(false) }
-    var qr by remember { mutableStateOf(false) }
-    var naming by remember { mutableStateOf(false) }
-    val subs by Repository.subscriptions.collectAsState()
-    val sub = subs.firstOrNull { it.id == sec.subId }
-    val subUrl = sub?.url?.takeIf { !sub.builtIn }
-    // Data and time left, from the panel (warning colour when running out, as the notification says)
-    val level = sub?.takeIf { it.hasUsage }?.let { com.netino.desktop.SubAlerts.level(it) }
-    val meta = sub?.takeIf { it.hasUsage }?.let { s ->
-        buildList {
-            if (s.total > 0) add(L.t("${localDigits(formatBytes(s.used))} از ${localDigits(formatBytes(s.total))}", "${formatBytes(s.used)} of ${formatBytes(s.total)}"))
-            if (s.expire > 0) {
-                val days = (s.expire * 1000 - System.currentTimeMillis()) / 86_400_000L
-                add(if (days >= 0) L.t("${localDigits("$days")} روز مانده", "$days days left") else L.t("تمام شده", "expired"))
-            }
-        }.joinToString(" · ")
-    } ?: when {
-        sec.key == "warp" -> L.t("کلودفلر", "Cloudflare")
-        else -> L.t("${localDigits("${sec.servers.size}")} سرور", "${sec.servers.size} servers")
-    }
-    val tone = if (level != null) MaterialTheme.status.warnText else null
-    val icon = when {
-        sec.groupId != null -> NIcons.Folder
-        sec.key == "manual" -> NIcons.Person
-        sec.key == "warp" -> NIcons.Bolt
-        sec.builtIn -> NIcons.Lock
-        else -> NIcons.Cloud
-    }
-    Surface(shape = shape, color = cs.surfaceContainer, modifier = modifier.fillMaxWidth()) {
-        Row(Modifier.clickable(onClick = onToggle).heightIn(min = 52.dp).padding(start = 16.dp, end = 12.dp, top = 6.dp, bottom = 6.dp),
-            verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-            Icon(icon, null, Modifier.size(28.dp), tint = tone ?: cs.primary)
-            // Title and meta take the free space, so the buttons always sit at the far end
-            Row(Modifier.weight(1f), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                Text(sec.title, style = MaterialTheme.typography.bodyLarge.copy(fontSize = 16.sp), fontWeight = FontWeight.SemiBold, maxLines = 1,
-                    overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f, fill = false))
-                Text(meta, style = MaterialTheme.typography.bodySmall, color = tone ?: cs.onSurfaceVariant,
-                    fontWeight = if (tone != null) FontWeight.SemiBold else FontWeight.Normal, maxLines = 1, overflow = TextOverflow.Ellipsis)
-            }
-            HeaderIcon(NIcons.NetworkCheck, L.t("تست", "Test"), cs.onSurfaceVariant, onTest)
-            if (subUrl != null) HeaderIcon(NIcons.QrCode2, L.t("QR لینک اشتراک", "Subscription QR"), cs.onSurfaceVariant) { qr = true }
-            if (sub != null) IntervalMenu(sub.id, sub.updateHours)
-            if (sec.groupId != null) HeaderIcon(NIcons.Edit, L.t("تغییر نام گروه", "Rename group"), cs.onSurfaceVariant) { naming = true }
-            if (onRefresh != null) HeaderIcon(NIcons.Refresh, L.t("به‌روزرسانی", "Update"), cs.onSurfaceVariant, onRefresh)
-            if (onDelete != null) HeaderIcon(NIcons.Delete, L.t("حذف", "Delete"), cs.error) { confirm = true }
-            Icon(if (collapsed) NIcons.ExpandMore else NIcons.ExpandLess, if (collapsed) L.t("باز کردن", "Expand") else L.t("بستن", "Collapse"),
-                tint = cs.onSurfaceVariant)
-        }
-    }
-    if (naming && sec.groupId != null) NameDialog(L.t("تغییر نام گروه", "Rename group"), sec.title.removePrefix(L.t("گروه: ", "Group: ")), L.t("ذخیره", "Save"), { naming = false }) { Repository.renameGroup(sec.groupId, it) }
-    if (qr && subUrl != null) QrDialog(sec.title, subUrl, L.t("با گوشی اسکن کنید تا این اشتراک آنجا هم اضافه شود.", "Scan it with the phone to add this subscription there too.")) { qr = false }
-    if (confirm && onDelete != null) AlertDialog(
-        onDismissRequest = { confirm = false },
-        title = { Text(L.t("حذف «${sec.title}»؟", "Delete \"${sec.title}\"?")) },
-        confirmButton = { TextButton(onClick = { confirm = false; onDelete() }) { Text(L.t("حذف", "Delete"), color = cs.error) } },
-        dismissButton = { TextButton(onClick = { confirm = false }) { Text(L.t("انصراف", "Cancel")) } },
-    )
-}
-
-@Composable
-private fun HeaderIcon(icon: androidx.compose.ui.graphics.vector.ImageVector, label: String, tint: Color, onClick: () -> Unit) =
-    IconButton(onClick = onClick, modifier = Modifier.size(40.dp)) { Icon(icon, label, Modifier.size(20.dp), tint = tint) }
-
-/** A server in the list: who it is and its delay; click selects (details on the side), right click for the quick actions. */
-@Composable
-private fun ServerRow(s: Server, selected: Boolean, connected: Boolean, testing: Boolean, shape: androidx.compose.ui.graphics.Shape,
-                      onSelect: () -> Unit, onMessage: (String) -> Unit) {
-    val cs = MaterialTheme.colorScheme
-    var qr by remember { mutableStateOf(false) }
-    androidx.compose.foundation.ContextMenuArea(items = {
-        listOf(
-            androidx.compose.foundation.ContextMenuItem(L.t("اتصال", "Connect")) { Controller.connect(s) },
-            androidx.compose.foundation.ContextMenuItem(L.t("نمایش QR", "Show QR")) { qr = true },
-            androidx.compose.foundation.ContextMenuItem(L.t("کپی لینک", "Copy link")) { Qr.copy(Repository.serverLink(s)); onMessage(L.t("کپی شد", "Copied")) },
-            androidx.compose.foundation.ContextMenuItem(L.t("حذف", "Delete")) { Repository.deleteServer(s.id) },
-        )
-    }) {
-        Surface(shape = shape, color = cs.surfaceContainer, modifier = Modifier.fillMaxWidth()) {
-            Column {
-                HorizontalDivider(color = cs.outlineVariant)
-                Row(
-                    Modifier.background(if (selected) cs.primaryContainer.copy(alpha = 0.7f) else Color.Transparent)
-                        .selectable(selected, role = androidx.compose.ui.semantics.Role.RadioButton, onClick = onSelect)
-                        .heightIn(min = 56.dp).padding(start = 16.dp, end = 12.dp, top = 6.dp, bottom = 6.dp),
-                    verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp),
-                ) {
-                    ServerAvatar(s.protocol, 36)
-                    Column(Modifier.weight(1f)) {
-                        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                            if (connected) Box(Modifier.size(8.dp).clip(CircleShape).background(MaterialTheme.status.good))
-                            Text(s.name, style = MaterialTheme.typography.bodyLarge, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                        }
-                        // Addresses read left to right in both languages
-                        CompositionLocalProvider(LocalLayoutDirection provides LayoutDirection.Ltr) {
-                            Text("${s.protocol.label.lowercase()} · ${s.address}:${s.port}", fontFamily = FontFamily.Monospace, fontSize = 12.sp,
-                                color = cs.onSurfaceVariant, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                        }
-                    }
-                    PingPill(s, testing)
-                }
-            }
-        }
-    }
-    if (qr) QrDialog(s.name, Repository.serverLink(s), L.t("با Netino یا v2rayNG روی گوشی اسکن کنید.", "Scan it with Netino or v2rayNG on the phone.")) { qr = false }
-}
-
-private fun clipboard(): String = runCatching {
-    Toolkit.getDefaultToolkit().systemClipboard.getData(DataFlavor.stringFlavor) as String
-}.getOrDefault("")
-
-/**
- * Anything pasted: subscription URL(s), share links, base64 lists, Xray / sing-box / Clash configs and
- * WireGuard files are told apart automatically (same rules as the Android app).
- */
-@OptIn(androidx.compose.foundation.layout.ExperimentalLayoutApi::class)
-@Composable
-internal fun AddDialog(onDismiss: () -> Unit, onMessage: (String) -> Unit) {
-    var text by remember { mutableStateOf(clipboard().trim()) }
-    var busy by remember { mutableStateOf(false) }
-    var name by remember { mutableStateOf("") }
-    var error by remember { mutableStateOf("") }
+    // A test of the list, as opposed to a search that ends in a connection
+    val progress = search?.takeIf { it.stage == 1 && state !is ConnState.Connecting }?.let { it.done to it.total }
     val scope = rememberCoroutineScope()
-    val lines = text.trim().lines().map { it.trim() }.filter { it.isNotEmpty() }
-    val urls = lines.isNotEmpty() && lines.all { (it.startsWith("https://", true) || it.startsWith("http://", true)) && ' ' !in it }
-    AlertDialog(
-        onDismissRequest = { if (!busy) onDismiss() },
-        title = { Text(L.t("افزودن سرور یا اشتراک", "Add servers or a subscription")) },
-        text = {
-            Column {
-                Text(L.t("لینک کانفیگ (vless، vmess، trojan، ss، …)، لینک اشتراک، یا متن کانفیگ WireGuard / JSON را اینجا بگذارید.",
-                    "Paste config links (vless, vmess, trojan, ss, …), a subscription link, or a WireGuard / JSON config."),
-                    style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                Spacer(Modifier.size(8.dp))
-                OutlinedTextField(text, { text = it; error = "" }, modifier = Modifier.fillMaxWidth().heightIn(min = 140.dp, max = 280.dp), enabled = !busy)
-                // One subscription can be given a name; without one the panel's title (or its address) is used
-                if (urls && lines.size == 1) OutlinedTextField(name, { name = it }, singleLine = true, enabled = !busy, modifier = Modifier.fillMaxWidth().padding(top = 8.dp),
-                    label = { Text(L.t("نام اشتراک (اختیاری)", "Subscription name (optional)")) })
-                if (error.isNotEmpty()) Text(error, color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.bodySmall, modifier = Modifier.padding(top = 8.dp))
-                androidx.compose.foundation.layout.FlowRow(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
-                    TextButton(enabled = !busy, onClick = {
-                        val d = java.awt.FileDialog(null as java.awt.Frame?, L.t("فایل کانفیگ (.conf، .zip، .txt، .json)", "Config files (.conf, .zip, .txt, .json)"), java.awt.FileDialog.LOAD)
-                        d.isMultipleMode = true
-                        d.isVisible = true
-                        val files = d.files.toList()
-                        if (files.isNotEmpty()) scope.launch {
-                            busy = true
-                            val (n, message) = withContext(Dispatchers.IO) { ConfigFiles.import(files) }
-                            busy = false
-                            if (n > 0) { onMessage(message); onDismiss() } else error = message
-                        }
-                    }) { Icon(NIcons.Folder, null, Modifier.size(18.dp)); Spacer(Modifier.width(4.dp)); Text(L.t("از فایل (وایرگارد و …)", "From files (WireGuard, …)")) }
-                    // Text, or a copied picture of a QR code
-                    TextButton(onClick = { text = clipboard().trim().ifEmpty { Qr.fromClipboard().joinToString("\n") } }) { Text(L.t("چسباندن از کلیپ‌بورد", "Paste from clipboard")) }
-                    TextButton(onClick = {
-                        val found = Qr.scanScreen()
-                        if (found.isEmpty()) onMessage(L.t("QR روی صفحه پیدا نشد", "No QR code on the screen")) else text = found.joinToString("\n")
-                    }) { Icon(NIcons.QrCodeScanner, null, Modifier.size(18.dp)); Spacer(Modifier.width(4.dp)); Text(L.t("خواندن QR از صفحه", "Read QR from screen")) }
-                    TextButton(onClick = {
-                        val d = java.awt.FileDialog(null as java.awt.Frame?, L.t("تصویر QR", "QR image"), java.awt.FileDialog.LOAD)
-                        d.setFilenameFilter { _, n -> n.lowercase().let { it.endsWith(".png") || it.endsWith(".jpg") || it.endsWith(".jpeg") || it.endsWith(".bmp") || it.endsWith(".gif") } }
-                        d.isVisible = true
-                        val f = d.files.firstOrNull()
-                        if (f != null) {
-                            val found = Qr.fromFile(f)
-                            if (found.isEmpty()) onMessage(L.t("QR در تصویر پیدا نشد", "No QR code in the image")) else text = found.joinToString("\n")
-                        }
-                    }) { Icon(NIcons.Image, null, Modifier.size(18.dp)); Spacer(Modifier.width(4.dp)); Text(L.t("از تصویر", "From an image")) }
-                }
+    val cs = MaterialTheme.colorScheme
+
+    var searching by remember { mutableStateOf(false) }
+    var query by remember { mutableStateOf("") }
+    val sort = settings.serverSort
+    var refreshing by remember { mutableIntStateOf(0) }
+    var subToDelete by remember { mutableStateOf<Subscription?>(null) }
+    var subInterval by remember { mutableStateOf<Subscription?>(null) }
+    var groupsFor by remember { mutableStateOf<Server?>(null) }
+    var qrFor by remember { mutableStateOf<Server?>(null) }
+    var newGroup by remember { mutableStateOf(false) }
+    var renaming by remember { mutableStateOf<ServerGroup?>(null) }
+    var groupToDelete by remember { mutableStateOf<ServerGroup?>(null) }
+    // "My servers" and WARP have no record of their own: deleting them deletes their servers
+    var serversToDelete by remember { mutableStateOf<Section?>(null) }
+    var sharing by remember { mutableStateOf<Section?>(null) }
+    var sortMenu by remember { mutableStateOf(false) }
+    var testMenu by remember { mutableStateOf(false) }
+    // A deleted server is only hidden for a few seconds, so "undo" can bring it back untouched
+    // (deleting for real also unregisters WARP accounts, which can't be undone).
+    var pending by remember { mutableStateOf<Server?>(null) }
+    fun commitDelete() { pending?.let { Repository.deleteServer(it.id) }; pending = null }
+    fun delete(s: Server) { commitDelete(); pending = s }
+    LaunchedEffect(pending) { if (pending != null) { delay(5000); commitDelete() } }
+    DisposableEffect(Unit) { onDispose { pending?.let { Repository.deleteServer(it.id) } } }
+
+    // WARP servers have their own check (it removes the dead ones), so "test all" leaves them out
+    fun test(real: Boolean, list: List<Server> = Repository.servers.value.filter { it.subscriptionId != Warp.SUB }) = Controller.testServers(list, real)
+
+    fun List<Server>.shown(): List<Server> = filter { it.id != pending?.id }
+        .filter { query.isBlank() || it.name.contains(query, true) || it.address.contains(query, true) }
+        .let { l ->
+            when (sort) {
+                ServerSort.DEFAULT -> l
+                ServerSort.PING -> l.sortedWith(compareBy<Server>({ pingRank(it) }, { it.lastPingMs }))
+                ServerSort.NAME -> l.sortedBy { it.name.lowercase() }
             }
-        },
-        confirmButton = {
-            Button(enabled = text.isNotBlank() && !busy, onClick = {
-                error = ""
-                if (!urls) {
-                    val n = Repository.addServers(LinkParser.parseMany(text))
-                    onMessage(if (n > 0) L.t("$n سرور اضافه شد", "$n servers added") else L.t("کانفیگ معتبری پیدا نشد", "No valid config found"))
-                    if (n > 0) onDismiss()
-                } else {
-                    busy = true
-                    scope.launch {
-                        var added = 0; var ok = 0; var failure: Throwable? = null
-                        for (url in lines) Repository.addSubscription(name.trim(), url).onSuccess { added += it; ok++ }.onFailure { failure = failure ?: it }
-                        busy = false
-                        if (ok > 0) { onMessage(L.t("اشتراک اضافه شد: $added سرور", "Subscription added: $added servers")); onDismiss() }
-                        else error = subscriptionError(failure)
+        }
+
+    // The user's own servers first, then WARP, then one section per subscription, then custom groups
+    val manualTitle = L.t("سرورهای من", "My servers")
+    val sections = listOf(Section("manual", manualTitle, servers.filter { it.subscriptionId == null })) +
+        Section(Warp.SUB, L.t("WARP", "WARP"), servers.filter { it.subscriptionId == Warp.SUB }) +
+        subs.filter { !it.builtIn }.map { sub -> Section(sub.id, subTitle(sub), servers.filter { it.subscriptionId == sub.id }, sub = sub) } +
+        subs.filter { it.builtIn }.map { sub -> Section(sub.id, subTitle(sub), servers.filter { it.subscriptionId == sub.id }, sub = sub) } +
+        groups.map { Section("g:${it.id}", it.name, Repository.groupServers(it, servers), group = it) }
+
+    BoxWithConstraints(Modifier.fillMaxSize(), contentAlignment = Alignment.TopCenter) {
+        val columns = if (twoPanes(maxWidth)) 2 else 1
+        Column(Modifier.widthIn(max = if (columns == 2) PAGE_WIDE else PAGE_MAX).fillMaxSize()) {
+            // ---- top bar: the title, or a search box that grows from the icons to where the title was ----
+            Row(Modifier.fillMaxWidth().heightIn(min = 64.dp).padding(start = 4.dp, end = 8.dp, top = 12.dp, bottom = 4.dp),
+                verticalAlignment = Alignment.CenterVertically) {
+                AnimatedContent(
+                    searching, Modifier.weight(1f), label = "search",
+                    transitionSpec = { (fadeIn() + expandHorizontally(expandFrom = Alignment.End)) togetherWith (fadeOut() + shrinkHorizontally()) },
+                ) { open ->
+                    if (open) {
+                        val focus = remember { FocusRequester() }
+                        LaunchedEffect(Unit) { focus.requestFocus() }
+                        OutlinedTextField(
+                            query, { query = it }, singleLine = true, placeholder = { Text(L.t("جستجو", "Search")) },
+                            leadingIcon = { Icon(NIcons.Search, null) }, shape = CircleShape,
+                            modifier = Modifier.fillMaxWidth().padding(start = 8.dp).focusRequester(focus).onPreviewKeyEvent { e ->
+                                (e.key == Key.Escape && e.type == KeyEventType.KeyDown).also { if (it) { searching = false; query = "" } }
+                            },
+                        )
+                    } else {
+                        Text(L.t("سرورها", "Servers"), style = MaterialTheme.typography.headlineSmall.copy(fontSize = 24.sp),
+                            fontWeight = FontWeight.SemiBold, modifier = Modifier.padding(horizontal = 12.dp))
                     }
                 }
-            }) { Text(if (busy) L.t("در حال دریافت…", "Fetching…") else L.t("افزودن", "Add")) }
-        },
-        dismissButton = { TextButton(onClick = onDismiss, enabled = !busy) { Text(L.t("انصراف", "Cancel")) } },
-    )
-}
-
-/** Put a server in groups (or a new one); groups show at the top of the list and as a scope for "fastest". */
-@Composable
-private fun GroupMenu(s: Server) {
-    val groups by Repository.groups.collectAsState()
-    var open by remember { mutableStateOf(false) }
-    var naming by remember { mutableStateOf(false) }
-    androidx.compose.foundation.layout.Box {
-        HeaderIcon(NIcons.CreateNewFolder, L.t("افزودن ${s.name} به گروه", "Add ${s.name} to a group"), MaterialTheme.colorScheme.onSurfaceVariant) { open = true }
-        androidx.compose.material3.DropdownMenu(open, { open = false }) {
-            groups.forEach { g ->
-                val member = s.id in g.serverIds
-                androidx.compose.material3.DropdownMenuItem(
-                    text = { Text(g.name) },
-                    leadingIcon = { androidx.compose.material3.Checkbox(checked = member, onCheckedChange = null) },
-                    onClick = { Repository.setInGroup(g.id, s.id, !member) },
+                TipButton(if (searching) NIcons.Close else NIcons.Search, if (searching) L.t("بستن جستجو", "Close search") else L.t("جستجو", "Search"),
+                    { searching = !searching; if (!searching) query = "" })
+                Box {
+                    val sortName = sortLabel(sort)
+                    TipButton(NIcons.Sort, L.t("مرتب‌سازی: %1\$s", "Sort: %1\$s").format(sortName), { sortMenu = true })
+                    DropdownMenu(sortMenu, onDismissRequest = { sortMenu = false }, shape = MaterialTheme.shapes.medium) {
+                        ServerSort.entries.forEach { s ->
+                            DropdownMenuItem({ Text(sortLabel(s)) }, { sortMenu = false; Repository.updateSettings { it.copy(serverSort = s) } },
+                                leadingIcon = { RadioButton(s == sort, onClick = null) })
+                        }
+                        HorizontalDivider()
+                        MenuItem(L.t("گروه جدید", "New group"), NIcons.CreateNewFolder) { sortMenu = false; newGroup = true }
+                        DropdownMenuItem({ Text(L.t("به‌روزرسانی اشتراک‌ها", "Update subscriptions")) }, enabled = refreshing == 0, onClick = {
+                            sortMenu = false
+                            scope.launch { refreshing++; Repository.refreshAllSubscriptions(); refreshing-- }
+                        }, leadingIcon = { Icon(NIcons.Refresh, null) })
+                    }
+                }
+                Box {
+                    val testing = progress != null
+                    TipButton(
+                        NIcons.NetworkCheck, if (testing) L.t("توقف", "Stop") else L.t("تست همه", "Test all"),
+                        onClick = { if (testing) Controller.cancelSearch() else testMenu = true },
+                        enabled = testing || search == null,
+                        modifier = Modifier.semantics { stateDescription = if (testing) L.t("در حال تست", "Testing") else "" },
+                        colors = if (testing) IconButtonDefaults.iconButtonColors(containerColor = cs.primaryContainer, contentColor = cs.onPrimaryContainer)
+                        else IconButtonDefaults.iconButtonColors(contentColor = cs.onSurfaceVariant),
+                    )
+                    DropdownMenu(testMenu, onDismissRequest = { testMenu = false }, shape = MaterialTheme.shapes.medium) {
+                        MenuItem(L.t("تأخیر واقعی", "Real delay"), NIcons.Speed) { testMenu = false; test(true) }
+                        MenuItem(L.t("پینگ سریع", "Quick ping"), NIcons.NetworkPing) { testMenu = false; test(false) }
+                        MenuItem(L.t("سرور یاب", "Server finder"), NIcons.Search) { testMenu = false; Ui.finderOpen.value = true }
+                    }
+                }
+                Tip(L.t("افزودن سرور", "Add server")) { Surface(onClick = { Ui.addOpen.value = true }, shape = RoundedCornerShape(16.dp), color = cs.primaryContainer, contentColor = cs.onPrimaryContainer,
+                    modifier = Modifier.padding(start = 4.dp).size(48.dp)) {
+                    Box(contentAlignment = Alignment.Center) { Icon(NIcons.Add, L.t("افزودن سرور", "Add server")) }
+                } }
+            }
+            progress?.let { (d, t) ->
+                LinearProgressIndicator(
+                    progress = { if (t == 0) 0f else d.toFloat() / t },
+                    modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp).height(4.dp)
+                        .semantics { contentDescription = L.t("در حال تست %1\$s/%2\$s", "Testing %1\$s/%2\$s").format(localDigits("${d}"), localDigits("${t}")) },
+                    color = cs.primary, trackColor = cs.primaryContainer, gapSize = 0.dp, drawStopIndicator = {},
                 )
             }
-            androidx.compose.material3.DropdownMenuItem(text = { Text(L.t("گروه جدید…", "New group…")) }, onClick = { open = false; naming = true })
+
+            val list = rememberLazyListState()
+            // What was just added is at the top: shown, wherever the list was
+            val own = servers.count { it.subscriptionId == null } + subs.size * 100_000
+            var before by remember { mutableIntStateOf(own) }
+            LaunchedEffect(own) { if (own > before) list.animateScrollToItem(0); before = own }
+            Box(Modifier.weight(1f)) {
+                LazyColumn(
+                    Modifier.fillMaxSize(), state = list,
+                    contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 8.dp, bottom = if (pending != null) 88.dp else 16.dp),
+                ) {
+                    // Always the first item: a list keeps its first visible one in place, so new servers would open above it
+                    item(key = "top") { Spacer(Modifier.height(1.dp)) }
+                    if (servers.isEmpty()) item {
+                        Text(L.t("هنوز سروری ندارید. «افزودن» را بزنید و لینک کانفیگ یا اشتراک را بچسبانید.", "No servers yet. Click \"Add\" and paste a config or subscription link."), Modifier.padding(24.dp), style = MaterialTheme.typography.bodyLarge,
+                            color = cs.onSurfaceVariant)
+                    }
+                    var first = true
+                    for (sec in sections) {
+                        val shown = sec.servers.shown()
+                        if ((sec.key == "manual" || sec.key == Warp.SUB) && sec.servers.isEmpty()) continue
+                        if (query.isNotBlank() && shown.isEmpty()) continue
+                        // Saved in settings, so a closed section stays closed across tabs and restarts
+                        val open = query.isNotBlank() || sec.key !in settings.collapsed
+                        val withRows = open && shown.isNotEmpty()
+                        val top = if (first) 0.dp else 12.dp
+                        first = false
+                        item(key = "h_${sec.key}") {
+                            SectionHeader(
+                                sec, look = sectionLook(sec), count = sec.servers.size,
+                                containsConnected = sec.servers.any { it.id == connectedId },
+                                expanded = open, shape = if (withRows) TopShape else SectionShape,
+                                refreshing = refreshing > 0 && sec.sub != null,
+                                modifier = Modifier.padding(top = top).animateItem(),
+                                onToggle = { Repository.toggleCollapsed(sec.key) },
+                                onTest = if (sec.key == Warp.SUB) { {
+                                    // WARP servers are free to make again: the ones that no longer answer are removed
+                                    Controller.checkWarpServers { ok, gone ->
+                                        onMessage(L.t("%1\$s سالم • %2\$s پاک شد", "%1\$s working • %2\$s removed").format(localDigits("$ok"), localDigits("$gone")))
+                                    }
+                                } } else { { test(true, sec.servers) } },
+                                onRefresh = sec.sub?.let { s -> { scope.launch {
+                                    refreshing++
+                                    Repository.refreshSubscription(s.id).onFailure { onMessage(subscriptionMessage(it)) }
+                                    refreshing--
+                                }; Unit } },
+                                onInterval = sec.sub?.let { s -> { subInterval = s } },
+                                onRename = sec.group?.let { g -> { renaming = g } },
+                                // Every category but Netino's own can be deleted and shared
+                                onDelete = sec.group?.let { g -> { groupToDelete = g } }
+                                    ?: sec.sub?.let { s -> if (s.builtIn) null else { { subToDelete = s } } }
+                                    ?: if (sec.sub == null && sec.servers.isNotEmpty()) { { serversToDelete = sec } } else null,
+                                onShare = if (sec.sub?.builtIn == true || (sec.servers.isEmpty() && sec.sub == null)) null else { { sharing = sec } },
+                            )
+                        }
+                        // A wide window: two servers to a row, inside the same card
+                        if (withRows) itemsIndexed(shown.chunked(columns), key = { _, row -> "${sec.key}/${row[0].id}" }) { i, row ->
+                            val last = i == (shown.size - 1) / columns
+                            Column(Modifier.animateItem().clip(if (last) BottomShape else RectangleShape).background(cs.surfaceContainer)) {
+                                if (i == 0) HorizontalDivider(color = cs.outlineVariant)
+                                Row {
+                                    for (s in row) ServerItem(
+                                        s, selected = s.id == settings.selectedServerId, connected = s.id == connectedId,
+                                        onClick = { onPick(s) },
+                                        onConnect = { onConnect(s) },
+                                        onCopy = { Qr.copy(Repository.serverLink(s)); onMessage(L.t("کپی شد", "Copied")) },
+                                        onTest = { Controller.testServers(listOf(s)) },
+                                        onSaveConf = if (s.wgConf != null) ({ saveConf(s, onMessage) }) else null,
+                                        onQr = { qrFor = s },
+                                        onDelete = { delete(s) },
+                                        onGroups = { groupsFor = s },
+                                        onRemoveFromGroup = sec.group?.let { g -> { Repository.setInGroup(g.id, s.id, false) } },
+                                        testing = progress != null && s.lastPingMs == -1L,
+                                        shape = RectangleShape, container = cs.surfaceContainer, modifier = Modifier.weight(1f),
+                                    )
+                                    repeat(columns - row.size) { Spacer(Modifier.weight(1f)) }
+                                }
+                            }
+                        }
+                    }
+                }
+                PageBar(rememberScrollbarAdapter(list))
+            }
+        }
+
+        // ---- "deleted · undo" ----
+        AnimatedVisibility(pending != null, Modifier.align(Alignment.BottomCenter), enter = fadeIn() + slideInVertically { it / 2 },
+            exit = fadeOut() + slideOutVertically { it / 2 }) {
+            var last by remember { mutableStateOf("") }
+            pending?.let { last = it.name }
+            Surface(shape = RoundedCornerShape(14.dp), color = cs.inverseSurface, contentColor = cs.inverseOnSurface, shadowElevation = 4.dp,
+                modifier = Modifier.widthIn(max = PAGE_MAX).fillMaxWidth().padding(start = 16.dp, end = 16.dp, bottom = 10.dp)) {
+                Row(Modifier.heightIn(min = 52.dp).padding(start = 16.dp, end = 8.dp), verticalAlignment = Alignment.CenterVertically) {
+                    Text(L.t("سرور «%1\$s» حذف شد", "Server “%1\$s” deleted").format(last), style = MaterialTheme.typography.bodyLarge.copy(fontSize = 15.sp),
+                        modifier = Modifier.weight(1f).semantics { liveRegion = LiveRegionMode.Polite }, maxLines = 2, overflow = TextOverflow.Ellipsis)
+                    TextButton(onClick = { pending = null }, colors = ButtonDefaults.textButtonColors(contentColor = cs.inversePrimary)) {
+                        Text(L.t("برگرداندن", "Undo"), fontWeight = FontWeight.SemiBold)
+                    }
+                }
+            }
         }
     }
-    if (naming) NameDialog(L.t("گروه جدید", "New group"), "", L.t("ساختن", "Create"), { naming = false }) { Repository.createGroup(it, listOf(s.id)) }
+
+// ---------------- dialogs ----------------
+    subToDelete?.let { sub ->
+        ConfirmDelete(L.t("اشتراک «%1\$s» و همه سرورهای آن حذف شود؟", "Delete subscription \"%1\$s\" and all its servers?").format(sub.name), onDismiss = { subToDelete = null }) { Repository.deleteSubscription(sub.id) }
+    }
+    groupToDelete?.let { g ->
+        ConfirmDelete(L.t("گروه «%1\$s» حذف شود؟ خود سرورها باقی می‌مانند.", "Delete group \"%1\$s\"? The servers themselves are kept.").format(g.name), onDismiss = { groupToDelete = null }) { Repository.deleteGroup(g.id) }
+    }
+    serversToDelete?.let { sec ->
+        ConfirmDelete(L.t("«%1\$s» و %2\$s سرور آن حذف شود؟", "Delete \"%1\$s\" and its %2\$s servers?").format(sec.title, localDigits("${sec.servers.size}")), onDismiss = { serversToDelete = null }) {
+            commitDelete()
+            Repository.deleteServers(sec.servers.map { it.id })
+        }
+    }
+    sharing?.let { sec -> ShareSectionDialog(sec, onMessage) { sharing = null } }
+    subInterval?.let { sub ->
+        val current = subs.firstOrNull { it.id == sub.id }?.updateHours ?: sub.updateHours
+        AppDialog(
+            onDismissRequest = { subInterval = null },
+            title = { Text(L.t("به‌روزرسانی خودکار", "Auto update")) },
+            text = {
+                Column {
+                    UPDATE_HOURS.forEach { h ->
+                        Row(
+                            Modifier.fillMaxWidth().clip(MaterialTheme.shapes.small)
+                                .clickable { Repository.setSubscriptionInterval(sub.id, h); subInterval = null }
+                                .padding(vertical = 4.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
+                            RadioButton(selected = h == current, onClick = { Repository.setSubscriptionInterval(sub.id, h); subInterval = null })
+                            Text(intervalLabel(h))
+                        }
+                    }
+                }
+            },
+            confirmButton = { TextButton(onClick = { subInterval = null }) { Text(L.t("انصراف", "Cancel")) } },
+        )
+    }
+    groupsFor?.let { s -> GroupPicker(s, groups, onDismiss = { groupsFor = null }) }
+    qrFor?.let { s -> QrDialog(s.name, Repository.serverLink(s), L.t("با Netino یا v2rayNG روی گوشی اسکن کنید.", "Scan it with Netino or v2rayNG on the phone.")) { qrFor = null } }
+    if (newGroup) NameDialog(L.t("گروه جدید", "New group"), "", onDismiss = { newGroup = false }) { Repository.createGroup(it) }
+    renaming?.let { g -> NameDialog(L.t("تغییر نام", "Rename"), g.name, onDismiss = { renaming = null }) { Repository.renameGroup(g.id, it) } }
 }
 
 @Composable
-private fun NameDialog(title: String, start: String, action: String, onDismiss: () -> Unit, onOk: (String) -> Unit) {
-    var name by remember { mutableStateOf(start) }
-    AlertDialog(
+private fun ConfirmDelete(text: String, onDismiss: () -> Unit, onConfirm: () -> Unit) = AppDialog(
+    onDismissRequest = onDismiss,
+    title = { Text(L.t("حذف", "Delete")) },
+    text = { Text(text) },
+    confirmButton = { TextButton(onClick = { onConfirm(); onDismiss() }) { Text(L.t("حذف", "Delete"), color = Bad) } },
+    dismissButton = { TextButton(onClick = onDismiss) { Text(L.t("انصراف", "Cancel")) } },
+)
+
+@Composable
+private fun NameDialog(title: String, initial: String, onDismiss: () -> Unit, onSave: (String) -> Unit) {
+    var name by remember { mutableStateOf(initial) }
+    AppDialog(
         onDismissRequest = onDismiss,
         title = { Text(title) },
-        text = { OutlinedTextField(name, { name = it }, singleLine = true, label = { Text(L.t("نام", "Name")) }) },
-        confirmButton = { TextButton(enabled = name.isNotBlank(), onClick = { onOk(name.trim()); onDismiss() }) { Text(action) } },
+        text = { OutlinedTextField(name, { name = it }, singleLine = true, label = { Text(L.t("نام گروه", "Group name")) }, modifier = Modifier.fillMaxWidth()) },
+        confirmButton = { TextButton(enabled = name.isNotBlank(), onClick = { onSave(name); onDismiss() }) { Text(L.t("ذخیره", "Save")) } },
         dismissButton = { TextButton(onClick = onDismiss) { Text(L.t("انصراف", "Cancel")) } },
     )
 }
 
-/** What concerns the whole list: its order, a quick ping instead of the real test, a new (still empty) group. */
+/** Tick the groups a server belongs to, or create a new group containing it. */
 @Composable
-private fun ListMenu(sort: ServerSort, idle: Boolean, onQuick: () -> Unit) {
-    var open by remember { mutableStateOf(false) }
-    var naming by remember { mutableStateOf(false) }
-    Box {
-        IconButton(onClick = { open = true }) { Icon(NIcons.Sort, L.t("مرتب‌سازی و بیشتر", "Sort and more"), tint = MaterialTheme.colorScheme.onSurfaceVariant) }
-        androidx.compose.material3.DropdownMenu(open, { open = false }) {
-            listOf(ServerSort.DEFAULT to L.t("ترتیب اصلی", "Original order"), ServerSort.PING to L.t("سریع‌ترین اول", "Fastest first"), ServerSort.NAME to L.t("بر اساس نام", "By name")).forEach { (v, label) ->
-                androidx.compose.material3.DropdownMenuItem(text = { Text(label) }, leadingIcon = { androidx.compose.material3.RadioButton(sort == v, onClick = null) },
-                    onClick = { open = false; Repository.updateSettings { it.copy(serverSort = v) } })
+private fun GroupPicker(server: Server, groups: List<ServerGroup>, onDismiss: () -> Unit) {
+    var newName by remember { mutableStateOf("") }
+    AppDialog(
+        onDismissRequest = onDismiss,
+        title = { Text(L.t("گروه‌ها…", "Groups…")) },
+        text = {
+            Column {
+                Text(server.name, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    maxLines = 1, overflow = TextOverflow.Ellipsis)
+                Spacer(Modifier.height(8.dp))
+                groups.forEach { g ->
+                    val member = server.id in g.serverIds
+                    Row(
+                        Modifier.fillMaxWidth().clip(MaterialTheme.shapes.small)
+                            .clickable { Repository.setInGroup(g.id, server.id, !member) }.padding(vertical = 2.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        Checkbox(member, onCheckedChange = { Repository.setInGroup(g.id, server.id, it) })
+                        Icon(NIcons.Folder, null, Modifier.size(18.dp), tint = MaterialTheme.colorScheme.primary)
+                        Spacer(Modifier.width(8.dp))
+                        Text(g.name, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                    }
+                }
+                Spacer(Modifier.height(8.dp))
+                OutlinedTextField(newName, { newName = it }, singleLine = true, label = { Text(L.t("گروه جدید", "New group")) },
+                    modifier = Modifier.fillMaxWidth())
             }
-            HorizontalDivider()
-            androidx.compose.material3.DropdownMenuItem(enabled = idle, text = { Text(L.t("پینگ سریع (فقط پاسخ سرور)", "Quick ping (does it answer)")) }, leadingIcon = { Icon(NIcons.NetworkCheck, null) },
-                onClick = { open = false; onQuick() })
-            androidx.compose.material3.DropdownMenuItem(text = { Text(L.t("گروه جدید…", "New group…")) }, leadingIcon = { Icon(NIcons.CreateNewFolder, null) }, onClick = { open = false; naming = true })
-        }
-    }
-    if (naming) NameDialog(L.t("گروه جدید", "New group"), "", L.t("ساختن", "Create"), { naming = false }) { Repository.createGroup(it) }
+        },
+        confirmButton = {
+            TextButton(onClick = {
+                if (newName.isNotBlank()) Repository.createGroup(newName, listOf(server.id))
+                onDismiss()
+            }) { Text(L.t("تمام", "Done")) }
+        },
+    )
 }
 
-/** How often a subscription refreshes itself. */
 @Composable
-private fun IntervalMenu(id: String, hours: Int) {
-    var open by remember { mutableStateOf(false) }
-    fun label(h: Int) = if (h == 0) L.t("خاموش", "Off") else L.t("هر ${localDigits("$h")} ساعت", "Every $h h")
-    Box {
-        HeaderIcon(NIcons.History, L.t("به‌روزرسانی خودکار: ", "Auto update: ") + label(hours), MaterialTheme.colorScheme.onSurfaceVariant) { open = true }
-        androidx.compose.material3.DropdownMenu(open, { open = false }) {
-            Text(L.t("به‌روزرسانی خودکار", "Auto update"), style = MaterialTheme.typography.labelLarge, modifier = Modifier.padding(horizontal = 16.dp, vertical = 8.dp))
-            listOf(0, 1, 6, 12, 24).forEach { h ->
-                androidx.compose.material3.DropdownMenuItem(text = { Text(label(h)) }, leadingIcon = { androidx.compose.material3.RadioButton(hours == h, onClick = null) },
-                    onClick = { open = false; Repository.setSubscriptionInterval(id, h) })
+private fun sectionLook(sec: Section): SectionLook {
+    val sub = sec.sub
+    val n = localDigits("${sec.servers.size}")
+    return when {
+        sec.group != null -> SectionLook(NIcons.Folder, L.t("گروه · %1\$s سرور", "Group · %1\$s servers").format(n), false, false, null)
+        sec.key == "manual" -> SectionLook(NIcons.Person, L.t("%1\$s سرور", "%1\$s servers").format(n), false, false, null)
+        sec.key == Warp.SUB -> SectionLook(NIcons.Bolt, L.t("اتصال فوق‌سریع کلودفلر", "Cloudflare’s super-fast connection"), false, false, null)
+        sub == null -> SectionLook(NIcons.Dns, L.t("%1\$s سرور", "%1\$s servers").format(n), false, false, null)
+        sub.builtIn -> {
+            val updated = if (sub.lastUpdated > 0) ago(sub.lastUpdated) else null
+            SectionLook(NIcons.Lock, listOfNotNull(L.t("حذف‌نشدنی", "Can’t be removed"), L.t("%1\$s کانفیگ", "%1\$s configs").format(n),
+                updated?.let { L.t("به‌روز شده %1\$s", "updated %1\$s").format(it) }).joinToString(" · "), false, false, null)
+        }
+        else -> {
+            val parts = mutableListOf<String>()
+            var used: Float? = null
+            if (sub.total > 0) {
+                parts += L.t("%1\$s از %2\$s", "%1\$s of %2\$s").format(localDigits(formatBytes(sub.used.coerceAtMost(sub.total))), localDigits(formatBytes(sub.total)))
+                used = (sub.used.toDouble() / sub.total).toFloat().coerceIn(0f, 1f)
+            }
+            val msLeft = sub.expire * 1000 - System.currentTimeMillis()
+            val expired = (sub.expire > 0 && msLeft <= 0) || (used != null && used >= 1f)
+            if (sub.expire > 0 && msLeft > 0) {
+                val days = (msLeft / 86_400_000L).toInt()
+                parts += L.t("%1\$s روز مانده", "%1\$s days left").format(localDigits("$days"))
+            }
+            if (expired) { parts.clear(); parts += L.t("تمام شده · تمدید کنید", "Expired · renew it") }
+            if (parts.isEmpty()) {
+                parts += L.t("%1\$s سرور", "%1\$s servers").format(n)
+                if (sub.updateHours > 0) parts += intervalLabel(sub.updateHours)
+            }
+            val warn = !expired && ((used ?: 0f) >= 0.8f || (sub.expire > 0 && msLeft < 3 * 86_400_000L))
+            SectionLook(if (expired) NIcons.CloudOff else NIcons.CloudSync, parts.joinToString(" · "), warn, expired,
+                if (expired) 1f else used)
+        }
+    }
+}
+
+/** A section's header: tap to open or close it; its menu tests, refreshes or deletes it. */
+@Composable
+private fun SectionHeader(
+    sec: Section, look: SectionLook, count: Int, containsConnected: Boolean, expanded: Boolean, shape: Shape, refreshing: Boolean,
+    modifier: Modifier, onToggle: () -> Unit, onTest: () -> Unit, onRefresh: (() -> Unit)?, onInterval: (() -> Unit)?,
+    onRename: (() -> Unit)?, onDelete: (() -> Unit)?, onShare: (() -> Unit)? = null,
+) {
+    val cs = MaterialTheme.colorScheme
+    val st = MaterialTheme.status
+    val tone = when { look.expired -> cs.error; look.warn -> st.warnText; else -> null }
+    val rotation by animateFloatAsState(if (expanded) 180f else 0f, LocalMotion.current.spec(Motion.Medium))
+    var menu by remember { mutableStateOf(false) }
+    val expandedLabel = (if (expanded) L.t("باز", "Expanded") else L.t("بسته", "Collapsed"))
+    // A right click opens the same menu as ⋮ (share, delete...)
+    Surface(shape = shape, color = cs.surfaceContainer,
+        modifier = modifier.fillMaxWidth().clip(shape).clickable(onClick = onToggle).rightClick { menu = true }
+            .semantics { stateDescription = expandedLabel }) {
+        Column {
+            Row(Modifier.heightIn(min = 60.dp).padding(start = 16.dp, end = 4.dp, top = 10.dp, bottom = 10.dp),
+                verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                Icon(look.icon, null, Modifier.size(28.dp), tint = tone ?: cs.primary)
+                Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Text(sec.title, style = MaterialTheme.typography.titleMedium.copy(fontSize = 17.sp), fontWeight = FontWeight.SemiBold,
+                            maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f, fill = false))
+                        if (containsConnected) {
+                            Spacer(Modifier.width(6.dp))
+                            Box(Modifier.size(8.dp).clip(CircleShape).background(st.good))
+                        }
+                    }
+                    Text(look.meta, style = MaterialTheme.typography.bodySmall.copy(fontSize = 13.sp),
+                        fontWeight = if (tone != null) FontWeight.SemiBold else FontWeight.Normal, color = tone ?: cs.onSurfaceVariant,
+                        maxLines = 2, overflow = TextOverflow.Ellipsis)
+                }
+                if (refreshing && onRefresh != null) CircularProgressIndicator(Modifier.size(18.dp), strokeWidth = 2.dp)
+                Text(localDigits("$count"), style = MaterialTheme.typography.bodySmall.copy(fontSize = 13.sp), color = cs.onSurfaceVariant)
+                Icon(NIcons.ExpandMore, null, Modifier.rotate(rotation), tint = cs.onSurfaceVariant)
+                Box {
+                    IconButton(onClick = { menu = true }) { Icon(NIcons.MoreVert, L.t("گزینه‌های %1\$s", "Options for %1\$s").format(sec.title), tint = cs.onSurfaceVariant) }
+                    DropdownMenu(menu, onDismissRequest = { menu = false }, shape = MaterialTheme.shapes.medium) {
+                        MenuItem(L.t("تأخیر واقعی", "Real delay"), NIcons.Speed) { menu = false; onTest() }
+                        onRefresh?.let { MenuItem(L.t("به‌روزرسانی", "Refresh"), NIcons.Refresh) { menu = false; it() } }
+                        onInterval?.let { MenuItem(L.t("به‌روزرسانی خودکار", "Auto update"), NIcons.Schedule) { menu = false; it() } }
+                        onRename?.let { MenuItem(L.t("تغییر نام", "Rename"), NIcons.DriveFileRenameOutline) { menu = false; it() } }
+                        onShare?.let { MenuItem(L.t("اشتراک‌گذاری", "Share"), NIcons.Share) { menu = false; it() } }
+                        onDelete?.let {
+                            DropdownMenuItem({ Text(L.t("حذف", "Delete"), color = cs.error) }, { menu = false; it() },
+                                leadingIcon = { Icon(NIcons.Delete, null, tint = cs.error) })
+                        }
+                    }
+                }
+            }
+            look.used?.let { f ->
+                LinearProgressIndicator(
+                    progress = { f },
+                    color = if (look.expired) cs.error else if (look.warn) st.warn else cs.primary,
+                    trackColor = cs.outlineVariant, gapSize = 0.dp, drawStopIndicator = {},
+                    modifier = Modifier.fillMaxWidth().padding(start = 16.dp, end = 16.dp, bottom = 10.dp).height(6.dp).clip(CircleShape),
+                )
             }
         }
     }
 }
+
+private fun sortLabel(s: ServerSort) = when (s) {
+    ServerSort.DEFAULT -> L.t("پیش‌فرض", "Default"); ServerSort.PING -> L.t("سریع‌ترین", "Fastest"); ServerSort.NAME -> L.t("نام", "Name")
+}
+
+@Composable
+private fun MenuItem(label: String, icon: ImageVector, onClick: () -> Unit) =
+    DropdownMenuItem({ Text(label) }, onClick, leadingIcon = { Icon(icon, null) })
+
+@Composable
+private fun intervalLabel(hours: Int): String =
+    if (hours == 0) L.t("خاموش", "Off") else L.t("هر %1\$s ساعت", "Every %1\$s hours").format(localDigits("${hours}"))
+
+/** Shares a category: its subscription link (if it has one) or its configs, as text or as a file Netino imports back. */
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+private fun ShareSectionDialog(sec: Section, onMessage: (String) -> Unit, onDismiss: () -> Unit) {
+    var qr by remember { mutableStateOf(false) }
+    fun copy(text: String) { Qr.copy(text); onMessage(L.t("کپی شد", "Copied")) }
+    val cs = MaterialTheme.colorScheme
+    val links = remember(sec) { sec.servers.map { Repository.serverLink(it) }.filter { it.isNotBlank() }.joinToString("\n") }
+    AppDialog(
+        onDismissRequest = onDismiss,
+        icon = { Icon(NIcons.Share, null) },
+        title = { Text(L.t("اشتراک‌گذاری «%1\$s»", "Share \"%1\$s\"").format(sec.title), textAlign = TextAlign.Center) },
+        text = {
+            Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                sec.sub?.let { sub ->
+                    Text(L.t("لینک اشتراک", "Subscription link"), style = MaterialTheme.typography.titleSmall)
+                    Text(L.t("همان آدرسی که اضافه کردید: هر کس آن را بگیرد فهرست و به‌روزرسانی‌هایش را دارد.", "The address you added: whoever gets it receives the list and its updates."), style = MaterialTheme.typography.bodySmall, color = cs.onSurfaceVariant)
+                    FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        FilledTonalButton(onClick = { copy(sub.url) }) { Text(L.t("کپی", "Copy")) }
+                        OutlinedButton(onClick = { qr = true }) { Text(L.t("نمایش QR", "Show QR")) }
+                    }
+                    HorizontalDivider(Modifier.padding(vertical = 6.dp), color = cs.outlineVariant)
+                }
+                Text(L.t("کانفیگ‌ها (%1\$s)", "Configs (%1\$s)").format(localDigits("${sec.servers.size}")), style = MaterialTheme.typography.titleSmall)
+                Text(L.t("همهٔ سرورهای آن، حتی اگر لینک اشتراک را دیگر ندارید. نتینو هم متن و هم فایل را وارد می‌کند.", "Every server in it, even if you no longer have the subscription link. Netino imports both the text and the file."), style = MaterialTheme.typography.bodySmall, color = cs.onSurfaceVariant)
+                FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    if (links.isNotEmpty()) {
+                        FilledTonalButton(onClick = { copy(links) }) { Text(L.t("کپی متن", "Copy as text")) }
+                    }
+                    OutlinedButton(onClick = { saveSection(sec, onMessage); onDismiss() }) { Text(L.t("ذخیره به صورت فایل", "Save as a file")) }
+                }
+                Text(L.t("هر کسی این‌ها را داشته باشد می‌تواند از این سرورها استفاده کند.", "Anyone who has these can use the servers."), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.status.warnText)
+            }
+        },
+        confirmButton = { TextButton(onClick = onDismiss) { Text(L.t("بستن", "Close")) } },
+    )
+    sec.sub?.let { if (qr) QrDialog(sec.title, it.url, L.t("با گوشی اسکن کنید تا این اشتراک آنجا هم اضافه شود.", "Scan it with the phone to add this subscription there too.")) { qr = false } }
+}
+
+/** A category's configs as one text file, which Netino imports back. */
+private fun saveSection(sec: Section, onMessage: (String) -> Unit) {
+    val folder = pickFolder(System.getProperty("user.home"), L.t("ذخیرهٔ کانفیگ‌ها در", "Save the configs in")) ?: return
+    val name = "Netino-" + sec.title.replace(Regex("[^\\p{L}\\p{N}]+"), "-").trim('-').ifEmpty { "servers" } + ".txt"
+    save(onMessage) { listOf(freeName(java.io.File(folder), name).apply { writeText(sec.servers.map { Repository.serverLink(it) }.filter { it.isNotBlank() }.joinToString("\n")) }) }
+}
+
+/** A WireGuard / WARP server as the .conf file its own app reads. */
+private fun saveConf(s: Server, onMessage: (String) -> Unit) {
+    val folder = pickFolder(System.getProperty("user.home"), L.t("ذخیرهٔ فایل وایرگارد در", "Save the WireGuard file in")) ?: return
+    save(onMessage) { ConfigFiles.wireGuardFiles(s).map { (n, t) -> freeName(java.io.File(folder), n).apply { writeText(t) } } }
+}
+
+/** Writes the files, then shows them in their folder; [freeName] keeps it from ever going over one that is already there. */
+private fun save(onMessage: (String) -> Unit, write: () -> List<java.io.File>) = runCatching(write)
+    .onSuccess { f -> f.firstOrNull()?.let { Platform.reveal(it) }; onMessage(L.t("ذخیره شد: ", "Saved: ") + f.joinToString { it.name }) }
+    .onFailure { onMessage(L.t("ذخیره نشد: ${Problems.text(it)}", "Couldn't save: ${Problems.text(it)}")) }
 
 /** "name.conf", or "name-2.conf" when that exists. */
 internal fun freeName(dir: java.io.File, name: String): java.io.File =
     generateSequence(1) { it + 1 }.map { i -> java.io.File(dir, if (i == 1) name else name.substringBeforeLast('.') + "-$i." + name.substringAfterLast('.')) }.first { !it.exists() }
-
-/** Why a subscription couldn't be fetched, and what to do about it. */
-internal fun subscriptionError(e: Throwable?): String {
-    val s = SubscriptionError.from(e)
-    return when (s.reason) {
-        SubscriptionError.Reason.BAD_URL -> L.t("این لینک اشتراک نیست: باید با https:// یا http:// شروع شود.", "That isn't a subscription link: it should start with https:// or http://")
-        SubscriptionError.Reason.DNS -> L.t("دامنهٔ این لینک پیدا نشد: املای آن را بررسی کنید، یا روی این شبکه فیلتر است.", "The link's domain wasn't found: check it for typos, or it is filtered on this network.")
-        SubscriptionError.Reason.BLOCKED -> L.t("سرور اشتراک جواب نداد: خاموش است یا روی این شبکه فیلتر شده. اول به یک سرور وصل شوید و دوباره امتحان کنید تا از راه VPN گرفته شود.",
-            "The subscription server didn't answer: it is down, or filtered on this network. Connect to any server first and try again: it is then fetched through the VPN.")
-        SubscriptionError.Reason.TLS -> L.t("گواهی سرور اشتراک معتبر نیست (خودامضا، منقضی یا ناقص). از فروشنده لینکی با گواهی معتبر بخواهید.",
-            "The subscription server's certificate isn't valid (self-signed, expired or incomplete). Ask the provider for a link with a valid certificate.")
-        SubscriptionError.Reason.HTTP -> L.t("سرور اشتراک خطای ${localDigits("${s.code}")} داد: لینک اشتباه است یا منقضی شده.", "The subscription server answered with error ${s.code}: the link is wrong or has expired.")
-        SubscriptionError.Reason.EMPTY -> L.t("لینک کار می‌کند ولی کانفیگی ندارد: اشتراک تمام یا منقضی شده، یا این لینک اشتراک نیست.", "The link works but holds no configs: the subscription has expired or run out, or it isn't a subscription link.")
-        SubscriptionError.Reason.OTHER -> L.t("دریافت اشتراک نشد: ${s.message}", "Couldn't fetch the subscription: ${s.message}")
-    }
-}

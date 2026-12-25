@@ -45,6 +45,9 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.update
+import kotlinx.coroutines.flow.SharingStarted
+import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
@@ -268,7 +271,7 @@ object Controller {
         if (!KillSwitch.active) { _killStuck.value = false; return }
         runCatching { KillSwitch.disable() }
             .onSuccess { _killStuck.value = false; log(L.t("قطع امن خاموش شد", "Kill switch off")) }
-            .onFailure { _killStuck.value = true; log(L.t("قطع امن خاموش نشد: ${it.message}", "Couldn't turn the kill switch off: ${it.message}")) }
+            .onFailure { _killStuck.value = true; log(L.t("قطع امن خاموش نشد: ${Problems.text(it)}", "Couldn't turn the kill switch off: ${Problems.text(it)}")) }
     }
 
     /**
@@ -353,7 +356,7 @@ object Controller {
             }
             throw e
         } catch (e: Throwable) {
-            val msg = e.message ?: e.javaClass.simpleName
+            val msg = Problems.text(e)
             log(L.t("خطا: $msg", "Error: $msg"))
             NetReport.add("Connect failed (${first.name}): $msg")
             rollback(epoch)
@@ -531,7 +534,7 @@ object Controller {
         val hold = !tun && Prefs.killSwitch && Prefs.systemProxy && SystemProxy.supported
         if (tun && Prefs.killSwitch) runCatching { KillSwitch.enable() }
             .onSuccess { log(L.t("قطع امن روشن است: اگر تونل قطع شود، اینترنت بسته می‌ماند", "Kill switch on: if the tunnel drops, the internet stays blocked")) }
-            .onFailure { log(L.t("قطع امن روشن نشد: ${it.message}", "Kill switch failed: ${it.message}")) }
+            .onFailure { log(L.t("قطع امن روشن نشد: ${Problems.text(it)}", "Kill switch failed: ${Problems.text(it)}")) }
         else if (KillSwitch.active) releaseKillSwitch()
         _proxyHeld.value = hold
     }
@@ -702,7 +705,7 @@ object Controller {
         } catch (e: CancellationException) {
             throw e
         } catch (e: Throwable) {
-            log(L.t("ساخت WARP نشد: ${e.message}", "WARP failed: ${e.message}"))
+            log(L.t("ساخت WARP نشد: ${Problems.text(e)}", "WARP failed: ${Problems.text(e)}"))
             NetReport.add("WARP failed: ${e.message ?: e.javaClass.simpleName}")
             return false
         }
@@ -972,7 +975,7 @@ object Controller {
             var saving = false
             val day = SimpleDateFormat("yyyy-MM-dd", Locale.US)
             var last = System.currentTimeMillis()
-            var lastHealth = last
+            var lastHealth = last - HEALTH_EVERY_MS + 2_000   // the first check soon: a server that answers nothing must not look fine
             var lastBackup = last - BACKUP_EVERY_MS + 30_000   // the first round 30 s after connecting
             var backupJob: Job? = null
             _history.value = emptyList()
@@ -1027,18 +1030,26 @@ object Controller {
 
     private val _exit = MutableStateFlow<ExitInfo?>(null)
     val exit: StateFlow<ExitInfo?> = _exit.asStateFlow()
+    /** Being asked right now. */
+    private val _exitBusy = MutableStateFlow(false)
+    val exitBusy: StateFlow<Boolean> = _exitBusy.asStateFlow()
     private var exitJob: Job? = null
 
     /** Which address the internet sees ([ExitProbe]), asked through Netino's own local port, as the user's programs go. */
     fun measureExit(force: Boolean = false) {
         exitJob?.cancel()
         _exit.value = null
+        _exitBusy.value = false
         if (!force && !Repository.settings.value.exitCheck) return
+        _exitBusy.value = true
         exitJob = scope.launch(Dispatchers.IO) {
-            delay(1_500)
+            if (!force) delay(1_500)
             val info = ExitProbe.measure(okhttp3.OkHttpClient.Builder()
                 .proxy(Proxy(Proxy.Type.SOCKS, java.net.InetSocketAddress("127.0.0.1", LOCAL_SOCKS))).build())
+            // Asked again meanwhile: the newer question answers
+            if (coroutineContext[Job]?.isActive == false) return@launch
             if (_state.value is ConnState.Connected) _exit.value = info
+            _exitBusy.value = false
             info?.let { log(L.t("آی‌پی خروجی: ${it.ip}", "Exit address: ${it.ip}") + listOfNotNull(it.country, it.isp).joinToString("") { p -> " • $p" }) }
         }
     }
@@ -1092,6 +1103,9 @@ object Controller {
     /** The live connection's quality from its recent probes, for the screen; null while not connected. */
     private val _health = MutableStateFlow<HealthWindow.Stats?>(null)
     val health: StateFlow<HealthWindow.Stats?> = _health.asStateFlow()
+
+    /** Connected, but the last checks got nothing back: the screen must not call this protected and fine. */
+    val silent = combine(state, health) { s, h -> s is ConnState.Connected && (h?.lastFailed ?: 0) >= 2 }.stateIn(scope, SharingStarted.Eagerly, false)
 
     fun setFailoverMode(mode: String) { Prefs.failoverMode = mode; failover = Failover.preset(mode) }
 

@@ -7,8 +7,8 @@ import java.util.concurrent.TimeUnit
 /**
  * "Start with Windows" / "Start with Linux", hidden in the tray. Linux: an XDG autostart entry
  * (~/.config/autostart/netino.desktop), which GNOME, KDE, Xfce, Cinnamon and MATE all read.
- * Windows: run as administrator (for the full tunnel) it is a logon task with
- * the highest rights, since a Run key can't start a program elevated; otherwise the current user's Run key.
+ * Windows: as administrator it is a logon task with the highest rights, so Windows doesn't ask at every
+ * sign-in; without those rights, the current user's Run key.
  */
 object Autostart {
     private const val KEY = "Software\\Microsoft\\Windows\\CurrentVersion\\Run"
@@ -24,6 +24,54 @@ object Autostart {
         p.inputStream.readAllBytes()
         p.waitFor(15, TimeUnit.SECONDS) && p.exitValue() == 0
     }.getOrDefault(false)
+
+    private const val MADE = "autostart_task"
+    private fun stamp() = "1 ${Win.launcher}"
+
+    private fun createTask(exe: String): Boolean {
+        val file = java.io.File.createTempFile("netino", ".xml")
+        return try {
+            file.writeText("\uFEFF" + taskXml(exe, listOfNotNull(System.getenv("USERDOMAIN"), System.getenv("USERNAME")).joinToString("\\")), Charsets.UTF_16LE)
+            schtasks("/create", "/tn", NAME, "/xml", file.absolutePath, "/f")
+        } finally { file.delete() }
+    }
+
+    /**
+     * The logon task. As XML, because the command line's defaults are wrong for a VPN: such a task doesn't start on
+     * battery power, is stopped after three days and starts for every user of the computer.
+     */
+    internal fun taskXml(exe: String, user: String): String {
+        fun esc(s: String) = s.replace("&", "&amp;").replace("<", "&lt;").replace(">", "&gt;")
+        return """
+            <?xml version="1.0" encoding="UTF-16"?>
+            <Task version="1.2" xmlns="http://schemas.microsoft.com/windows/2004/02/mit/task">
+              <Triggers><LogonTrigger><Enabled>true</Enabled><UserId>${esc(user)}</UserId></LogonTrigger></Triggers>
+              <Principals><Principal id="Author"><UserId>${esc(user)}</UserId><LogonType>InteractiveToken</LogonType><RunLevel>HighestAvailable</RunLevel></Principal></Principals>
+              <Settings>
+                <MultipleInstancesPolicy>IgnoreNew</MultipleInstancesPolicy>
+                <DisallowStartIfOnBatteries>false</DisallowStartIfOnBatteries>
+                <StopIfGoingOnBatteries>false</StopIfGoingOnBatteries>
+                <ExecutionTimeLimit>PT0S</ExecutionTimeLimit>
+                <Priority>5</Priority>
+              </Settings>
+              <Actions Context="Author"><Exec><Command>${esc(exe)}</Command><Arguments>--tray</Arguments></Exec></Actions>
+            </Task>
+        """.trimIndent()
+    }
+
+    /**
+     * Keeps "Start with Windows" on for those who had it on: an older version's Run key or task becomes today's task.
+     * Also after the portable folder was moved.
+     */
+    fun refresh() {
+        if (Win.isAdmin && enabled && (runKey || Store.read(MADE) != stamp())) enabled = true
+    }
+
+    /** The key itself is missing on an account where nothing was ever set to start by itself. */
+    internal fun runKeyOn(cmd: String) {
+        Advapi32Util.registryCreateKey(WinReg.HKEY_CURRENT_USER, KEY)
+        Advapi32Util.registrySetStringValue(WinReg.HKEY_CURRENT_USER, KEY, NAME, cmd)
+    }
 
     private val runKey get() = runCatching { Advapi32Util.registryValueExists(WinReg.HKEY_CURRENT_USER, KEY, NAME) }.getOrDefault(false)
 
@@ -50,7 +98,7 @@ object Autostart {
             if (Win.isAdmin) schtasks("/delete", "/tn", NAME, "/f")
             if (!on) return
             val cmd = "\"${Win.launcher}\" --tray"
-            if (Win.isAdmin && schtasks("/create", "/tn", NAME, "/tr", cmd, "/sc", "onlogon", "/rl", "highest", "/f")) return
-            Advapi32Util.registrySetStringValue(WinReg.HKEY_CURRENT_USER, KEY, NAME, cmd)
+            if (Win.isAdmin && createTask(Win.launcher!!)) { Store.write(MADE, stamp()); return }
+            runKeyOn(cmd)
         }
 }
