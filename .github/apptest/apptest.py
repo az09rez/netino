@@ -9,6 +9,7 @@ languages. Servers are Xray on this machine (10.0.2.2 from the emulator), whose 
 Prints PASS / FAIL per step; each step ends with a screenshot in the output folder.
 """
 import json
+import html
 import re
 import subprocess
 import sys
@@ -75,7 +76,7 @@ def explain():
     """What was going on, in the job's log: the screen's texts, the server's last connections, the system about the app."""
     try:
         texts = re.findall(r'(?:text|content-desc)="([^"]+)"', d.dump_hierarchy())
-        print("  | screen: " + " / ".join(dict.fromkeys(texts))[:700])
+        print("  | screen: " + " / ".join(dict.fromkeys(texts))[:2000])
         if ACCESS.exists():
             for l in ACCESS.read_text(errors="replace").splitlines()[-4:]:
                 print("  | server: " + l)
@@ -541,16 +542,20 @@ def _():
     search_for("dns leak", t("dns_leak_test"))
     tap(text=t("dns_leak_test"))
     assert d(className="android.widget.EditText").wait_gone(timeout=5), "the privacy page didn't open"
-    # The search scrolls to the card's text; the button is under it and may still be below the screen's edge
-    for _ in range(8):
-        if d(text=t("dns_leak_start")).wait(timeout=2):
-            break
-        d.swipe_ext("up", 0.4)
+    # The search brings the whole card into view, its button included
+    start = d(text=t("dns_leak_start"))
+    assert start.wait(timeout=5), "the search didn't bring the test's button into view"
+    time.sleep(2)   # the page scrolls twice (see searchTarget); a tap on a moving button fails
     tap(text=t("dns_leak_start"))
-    found = re.escape(t("dns_leak_found").split("%")[0])
-    outcomes = {"ok": d(text=t("dns_leak_ok")), "leak": d(textMatches=found + ".*"),
-                "none seen": d(text=t("dns_leak_none_seen")), "no answer": d(text=t("dns_leak_no_answer"))}
-    got = until("a result", lambda: next((k for k, v in outcomes.items() if v.exists), None), 60, 1)
+    ok, leak = t("dns_leak_ok"), t("dns_leak_found").split("%")[0]
+    none_seen, no_answer = t("dns_leak_none_seen"), t("dns_leak_no_answer")
+
+    def result():
+        # From a fresh dump: after the search has scrolled the page, d(text=...) can keep missing what appears on it later
+        texts = [html.unescape(x) for x in re.findall(r'text="([^"]+)"', d.dump_hierarchy())]
+        return next((k for k, hit in (("ok", ok in texts), ("leak", any(x.startswith(leak) for x in texts)),
+                                      ("none seen", none_seen in texts), ("no answer", no_answer in texts)) if hit), None)
+    got = until("a result", result, 60, 1)
     shot("dns-leak")
     # The test service is outside: its silence isn't the app's fault, a leak is
     assert got != "leak", "DNS servers in Iran answered the tunnel's DNS"
