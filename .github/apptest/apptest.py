@@ -542,7 +542,9 @@ def _():
     tap(text=t("dns_leak_test"))
     assert d(className="android.widget.EditText").wait_gone(timeout=5), "the privacy page didn't open"
     # The search brings the whole card into view, its button included
-    assert d(text=t("dns_leak_start")).wait(timeout=5), "the search didn't bring the test's button into view"
+    start = d(text=t("dns_leak_start"))
+    assert start.wait(timeout=5), "the search didn't bring the test's button into view"
+    time.sleep(2)   # the page scrolls twice (see searchTarget); a tap on a moving button fails
     tap(text=t("dns_leak_start"))
     found = re.escape(t("dns_leak_found").split("%")[0])
     outcomes = {"ok": d(text=t("dns_leak_ok")), "leak": d(textMatches=found + ".*"),
