@@ -527,9 +527,10 @@ fun DnsLeakCard() {
     var outcome by remember { mutableStateOf<com.netino.vpn.service.DnsLeakCheck.Outcome?>(null) }
     val connected = state is VpnState.Connected
     val cs = MaterialTheme.colorScheme
-    SectionCard(stringResource(R.string.dns_leak_test)) {
+    // The whole card is the search's target: with only its text in view, the button could stay below the screen's edge
+    Column(Modifier.searchTarget(stringResource(R.string.dns_leak_test))) { SectionCard(stringResource(R.string.dns_leak_test)) {
         Text(stringResource(R.string.dns_leak_desc), style = MaterialTheme.typography.bodySmall, color = cs.onSurfaceVariant,
-            modifier = Modifier.padding(bottom = 8.dp).searchTarget(stringResource(R.string.dns_leak_test)))
+            modifier = Modifier.padding(bottom = 8.dp))
         when (val o = outcome) {
             is com.netino.vpn.service.DnsLeakCheck.Outcome.Done -> {
                 val leaks = o.result.leaks()
@@ -567,5 +568,5 @@ fun DnsLeakCard() {
             },
             modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp),
         ) { Text(stringResource(if (running) R.string.dns_leak_running else if (connected) R.string.dns_leak_start else R.string.speed_need_connect)) }
-    }
+    } }
 }
