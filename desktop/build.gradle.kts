@@ -13,7 +13,7 @@ plugins {
 
 // The Windows app's own version, released as "windows-v<version>" (the Android app has its own): a change to
 // one doesn't offer an update to the other. MSI needs numbers only, and each release a higher one.
-val appVersion = "3.1.1"
+val appVersion = "3.2.0"
 /** true: main publishes this version as a GitHub pre-release, offered only to people who turned test versions on. */
 val betaRelease = false
 // The Linux app's own version, released as "linux-v<version>" by .github/workflows/linux.yml: its own update
@@ -74,12 +74,12 @@ tasks.test {
 // Xray-core for this system (xray.exe / xray, without the geo files), from its official release, verified by SHA-256
 val xrayZip = if (linuxBuild) Triple(
     "Xray-linux-64.zip",
-    "https://github.com/XTLS/Xray-core/releases/download/v26.9.30/Xray-linux-64.zip",
-    "f851110beaff16e78d643f0ccfd9524b4a44dfd59bae3e34bb52bba378f7690e",
+    "https://github.com/XTLS/Xray-core/releases/download/v26.12.22/Xray-linux-64.zip",
+    "70d9c5eaee8950b117c1a00ee118ae1e65d3bfd4217c7447a4b37b0cb9d7d34e",
 ) else Triple(
     "Xray-windows-64.zip",
-    "https://github.com/XTLS/Xray-core/releases/download/v26.9.30/Xray-windows-64.zip",
-    "b17a619343c11b89d8faf36278298856749b15c52277d875d32051b33dcda617",
+    "https://github.com/XTLS/Xray-core/releases/download/v26.12.22/Xray-windows-64.zip",
+    "911102b2e68f91e38c44a54081657c25c586a1f4119a809b68e24c2e382a369d",
 )
 val xrayFiles = if (linuxBuild) listOf("xray", "LICENSE") else listOf("xray.exe", "wintun.dll", "LICENSE")
 val fetchXray = tasks.register("fetchXray") {
