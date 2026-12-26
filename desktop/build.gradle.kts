@@ -18,7 +18,7 @@ val appVersion = "3.2.0"
 val betaRelease = false
 // The Linux app's own version, released as "linux-v<version>" by .github/workflows/linux.yml: its own update
 // channel, so a Linux release never offers an update to Windows or Android, and theirs never reach Linux.
-val linuxVersion = "1.0.1"
+val linuxVersion = "1.1.0"
 /** The same as [betaRelease], for the Linux version. */
 val linuxBetaRelease = false
 // The build runs on the system it packages for (jpackage can't cross-build)
