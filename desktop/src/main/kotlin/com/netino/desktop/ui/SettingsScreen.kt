@@ -509,6 +509,9 @@ private fun WindowsCard(onMessage: (String) -> Unit) {
             Toggle(L.t("قطع امن (Kill Switch)", "Kill switch"),
                 if (tun) L.t("اگر تونل قطع شود، اینترنت تا اتصال دوباره یا زدن «قطع» بسته می‌ماند؛ چیزی بیرون از VPN نمی‌رود. اگر خود نتینو بسته یا حذف شود، ویندوز حداکثر تا ۵ دقیقه بعد اینترنت را باز می‌کند.",
                     "If the tunnel drops, the internet stays blocked until it reconnects or you disconnect: nothing leaves outside the VPN. If Netino itself crashes or is removed, Windows lifts the block within 5 minutes.")
+                // Linux has no guard that lifts the proxy after a crash: the next start puts the old setting back
+                else if (Platform.isLinux) L.t("اگر اتصال قطع شود، مرورگرها و برنامه‌هایی که از پراکسی استفاده می‌کنند منتظر می‌مانند و مستقیم وصل نمی‌شوند. اگر خود نتینو ناگهان بسته شود، تنظیم قبلی پراکسی در اجرای بعدی نتینو برمی‌گردد.",
+                    "If the connection drops, browsers and programs that use the proxy wait instead of connecting directly. If Netino itself crashes, the earlier proxy setting comes back the next time Netino starts.")
                 else L.t("اگر اتصال قطع شود، مرورگرها و برنامه‌هایی که از پراکسی استفاده می‌کنند منتظر می‌مانند و مستقیم وصل نمی‌شوند. اگر خود نتینو بسته یا حذف شود، پراکسی خودبه‌خود خاموش می‌شود. برای همهٔ برنامه‌ها، تونل کامل را انتخاب کنید.",
                     "If the connection drops, browsers and programs that use the proxy wait instead of connecting directly. If Netino itself crashes or is removed, the proxy is turned off by itself. To cover every program, use the full tunnel."),
                 kill) { kill = it; Prefs.killSwitch = it; Controller.reapply() }
