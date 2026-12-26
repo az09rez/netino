@@ -213,12 +213,13 @@ object XrayCore {
         }))).toString()
     }.getOrDefault(config)
 
-    private fun inboundPorts(config: String): List<Int> = runCatching {
+    internal fun inboundPorts(config: String): List<Int> = runCatching {
         Json.parseToJsonElement(config).jsonObject["inbounds"]?.jsonArray.orEmpty().mapNotNull { ib ->
             val o = ib.jsonObject
             val listen = o["listen"]?.jsonPrimitive?.contentOrNull ?: "0.0.0.0"
-            // The TUN inbound listens on no port (its "port" is 0)
-            o["port"]?.jsonPrimitive?.intOrNull?.takeIf { it > 0 && o["protocol"]?.jsonPrimitive?.contentOrNull != "tun" && (listen == "127.0.0.1" || listen == "0.0.0.0") }
+            // The TUN inbound listens on no port (its "port" is 0); a UDP-only one (the DNS leak test's) takes no TCP connection
+            val udpOnly = o["settings"]?.jsonObject?.get("network")?.jsonPrimitive?.contentOrNull == "udp"
+            o["port"]?.jsonPrimitive?.intOrNull?.takeIf { it > 0 && !udpOnly && o["protocol"]?.jsonPrimitive?.contentOrNull != "tun" && (listen == "127.0.0.1" || listen == "0.0.0.0") }
         }
     }.getOrDefault(emptyList())
 

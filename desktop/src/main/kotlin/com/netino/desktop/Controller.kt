@@ -126,6 +126,8 @@ object Controller {
     /** Phases, attempts, the one cancellable activity and the exclusive section (see [Machine]). */
     val machine = Machine(scope)
     private val searching get() = machine.running != null
+    /** Looking for a server or testing (background tests after a subscription update wait for it). */
+    val isSearching get() = searching
     private var connectJob: Job? = null
     private val reconnectPolicy = ReconnectPolicy()
 
@@ -500,6 +502,8 @@ object Controller {
         if (tun && (XrayCore.outboundInterface == null || !XrayCore.isRunning)) directInterface = Win.defaultInterface()
         val unused = HevTunnel.newEndpoint()
         val probe = HevTunnel.newEndpoint()
+        // The DNS leak test's port: a DNS query sent here is answered like one from a program using the connection
+        val dnsTest = HevTunnel.newEndpoint()
         val exit = warpExitFor(pool, s)
         val config = XrayConfigBuilder.buildTunnel(
             // Sharing with other devices: the builder's LAN inbounds (local network only), on their own ports
@@ -509,6 +513,7 @@ object Controller {
             pins = pool.mapNotNull { sv -> TlsPin.forServer(sv)?.let { sv.id to it } }.toMap(),
             probe = XrayConfigBuilder.Inbound.Socks(probe.port, probe.user, probe.pass),
             warpExit = exit,
+            dnsTestPort = dnsTest.port,
         )
         metricsPort = HevTunnel.newEndpoint().port
         XrayCore.outboundInterface = null
@@ -516,6 +521,7 @@ object Controller {
         XrayCore.outboundInterface = if (tun) directInterface else null
         if (tun) log(L.t("تونل کامل فعال شد (کارت شبکهٔ Netino)", "Full tunnel on (Netino network adapter)") + (directInterface?.let { " • $it" } ?: ""))
         XrayVpnService.probe = probe
+        XrayVpnService.dnsTestPort = dnsTest.port
         XrayVpnService.isRunning = true
         XrayVpnService.activeKeys = (pool + listOfNotNull(exit)).flatMapTo(mutableSetOf()) { WireGuardCore.keys(it) }
         exit?.let { log("WARP exit: ${s.warpExit.name} through ${it.name}") }
@@ -591,6 +597,7 @@ object Controller {
         XrayCore.stop()
         XrayCore.outboundInterface = null
         XrayVpnService.probe = null
+        XrayVpnService.dnsTestPort = null
         XrayVpnService.isRunning = false
         XrayVpnService.activeKeys = emptySet()
     }

@@ -267,6 +267,7 @@ internal fun settingCards(onMessage: (String) -> Unit): List<SettingCard> = list
     SettingCard("autoappsrow", "auto") { PageRow("autoapps") },
     SettingCard("autoapps", "autoapps") { Card(null) { AutoApps() } },
     SettingCard("privacy", "privacy") { PrivacyCard(onMessage) },
+    SettingCard("dnsleak", "privacy") { DnsLeakCard() },
     SettingCard("backup", "backup") { Card(L.t("پشتیبان‌گیری", "Backup")) { Backup(onMessage) } },
     SettingCard("national", "national") {
         Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
@@ -365,7 +366,11 @@ private fun SmartCard() {
         }
         var reconnect by remember { mutableStateOf(Prefs.autoReconnect) }
         ToggleRow(L.t("اتصال دوباره پس از قطعی", "Reconnect after a drop"), reconnect,
-            desc = L.t("تا ۵ بار با فاصلهٔ بیشتر، اول همان سرورها و بعد سریع‌ترین", "Up to 5 tries with growing waits: the same servers first, then the fastest")) { reconnect = it; Prefs.autoReconnect = it }
+            desc = L.t("تا ۵ بار با فاصلهٔ بیشتر، اول همان سرورها و بعد سریع‌ترین. بعد از نصب نسخهٔ تازه هم دوباره وصل می‌شود.",
+                "Up to 5 tries with growing waits: the same servers first, then the fastest. Also connects again after an update.")) { reconnect = it; Prefs.autoReconnect = it }
+        ToggleRow(L.t("تست سرورها بعد از به‌روزرسانی", "Test servers after an update"), s.autoTestSubs,
+            desc = L.t("وقتی اشتراکی به‌روز می‌شود، سرورهایش در پس‌زمینه تست و بر اساس تأخیر واقعی مرتب می‌شوند",
+                "When a subscription updates, its servers are tested in the background and sorted by real delay")) { v -> Repository.updateSettings { it.copy(autoTestSubs = v) } }
         ToggleRow(L.t("اتصال دوباره هنگام تغییر شبکه", "Reconnect on network change"), s.reconnectOnNetworkChange,
             desc = L.t("هنگام جابه‌جایی بین وای‌فای، کابل و هات‌اسپات", "When moving between Wi-Fi, cable and a hotspot")) { v -> Repository.updateSettings { it.copy(reconnectOnNetworkChange = v) } }
         ToggleRow(L.t("دور زدن شبکه محلی", "Bypass local network"), s.bypassLan, desc = L.t("چاپگر، مودم، پخش روی تلویزیون", "Printers, router, casting")) { v -> change { it.copy(bypassLan = v) } }

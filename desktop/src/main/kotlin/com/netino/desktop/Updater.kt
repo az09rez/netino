@@ -124,6 +124,13 @@ object Updater {
     }
 
     /**
+     * How the new version starts: after this one lets go (--restarted), and connected again if this one was
+     * connected (with "reconnect after a drop" on, as the Android app does after an update).
+     */
+    internal fun restartArgs(connected: Boolean = Controller.state.value is ConnState.Connected, reconnect: Boolean = Prefs.autoReconnect): String =
+        if (connected && reconnect) "--restarted --connect" else "--restarted"
+
+    /**
      * Installed copy: the installer replaces this version, then Netino starts again. Runs detached, after
      * Netino has exited (its files are in use until then). Returns false if it couldn't be started.
      */
@@ -134,8 +141,9 @@ object Updater {
             return false
         }
         val exe = Win.launcher ?: return false
-        if (Platform.isLinux) return installDeb(file, exe)
-        val cmd = "ping -n 3 127.0.0.1 >nul & start \"\" /wait msiexec /i \"${file.absolutePath}\" /passive & start \"\" \"$exe\" --restarted"
+        val again = restartArgs()
+        if (Platform.isLinux) return installDeb(file, exe, again)
+        val cmd = "ping -n 3 127.0.0.1 >nul & start \"\" /wait msiexec /i \"${file.absolutePath}\" /passive & start \"\" \"$exe\" $again"
         return runCatching { ProcessBuilder("cmd.exe", "/c", cmd).start() }.isSuccess
     }
 
@@ -143,10 +151,10 @@ object Updater {
      * Linux: the .deb through pkexec (the desktop asks for the password), then Netino starts again. Detached
      * (setsid) so it carries on after this Netino exits; dpkg can replace the files of a running program.
      */
-    private fun installDeb(file: File, exe: String): Boolean {
+    private fun installDeb(file: File, exe: String, again: String): Boolean {
         if (!Platform.has("pkexec")) return false
         fun q(s: String) = "'" + s.replace("'", "'\\''") + "'"
-        val cmd = "sleep 1; pkexec dpkg -i ${q(file.absolutePath)} || pkexec apt-get install -y ${q(file.absolutePath)}; exec ${q(exe)} --restarted"
+        val cmd = "sleep 1; pkexec dpkg -i ${q(file.absolutePath)} || pkexec apt-get install -y ${q(file.absolutePath)}; exec ${q(exe)} $again"
         val launcher = if (Platform.has("setsid")) listOf("setsid", "sh", "-c", cmd) else listOf("sh", "-c", cmd)
         return runCatching { ProcessBuilder(launcher).redirectErrorStream(true).redirectOutput(ProcessBuilder.Redirect.DISCARD).start() }.isSuccess
     }
