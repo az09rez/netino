@@ -125,7 +125,8 @@ private class Section(
 )
 
 /** How a section's header reads: its icon, the line under the title, and how much of the subscription is used. */
-private class SectionLook(val icon: ImageVector, val meta: String, val warn: Boolean, val expired: Boolean, val used: Float?)
+/** [note]: the seller's message from the panel (its `announce` header), under the meta line. */
+private class SectionLook(val icon: ImageVector, val meta: String, val warn: Boolean, val expired: Boolean, val used: Float?, val note: String? = null)
 
 private val SectionShape = RoundedCornerShape(24.dp)
 private val TopShape = RoundedCornerShape(topStart = 24.dp, topEnd = 24.dp)
@@ -318,6 +319,9 @@ fun ServersScreen(onMessage: (String) -> Unit) {
                                     ?: sec.sub?.let { s -> if (s.builtIn) null else { { subToDelete = s } } }
                                     ?: if (sec.sub == null && sec.servers.isNotEmpty()) { { serversToDelete = sec } } else null,
                                 onShare = if (sec.sub?.builtIn == true || (sec.servers.isEmpty() && sec.sub == null)) null else { { sharing = sec } },
+                                // Links the panel sent with the subscription (checked when it was updated: web pages and Telegram only)
+                                onSupport = sec.sub?.supportUrl?.takeIf { it.isNotBlank() }?.let { u -> { openPanelLink(u, onMessage) } },
+                                onWebPage = sec.sub?.webPageUrl?.takeIf { it.isNotBlank() }?.let { u -> { openPanelLink(u, onMessage) } },
                             )
                         }
                         // A wide window: two servers to a row, inside the same card
@@ -505,7 +509,7 @@ private fun sectionLook(sec: Section): SectionLook {
             }
             val warn = !expired && ((used ?: 0f) >= 0.8f || (sub.expire > 0 && msLeft < 3 * 86_400_000L))
             SectionLook(if (expired) NIcons.CloudOff else NIcons.CloudSync, parts.joinToString(" · "), warn, expired,
-                if (expired) 1f else used)
+                if (expired) 1f else used, sub.announce.ifBlank { null })
         }
     }
 }
@@ -516,6 +520,7 @@ private fun SectionHeader(
     sec: Section, look: SectionLook, count: Int, containsConnected: Boolean, expanded: Boolean, shape: Shape, refreshing: Boolean,
     modifier: Modifier, onToggle: () -> Unit, onTest: () -> Unit, onRefresh: (() -> Unit)?, onInterval: (() -> Unit)?,
     onRename: (() -> Unit)?, onDelete: (() -> Unit)?, onShare: (() -> Unit)? = null,
+    onSupport: (() -> Unit)? = null, onWebPage: (() -> Unit)? = null,
 ) {
     val cs = MaterialTheme.colorScheme
     val st = MaterialTheme.status
@@ -543,6 +548,13 @@ private fun SectionHeader(
                     Text(look.meta, style = MaterialTheme.typography.bodySmall.copy(fontSize = 13.sp),
                         fontWeight = if (tone != null) FontWeight.SemiBold else FontWeight.Normal, color = tone ?: cs.onSurfaceVariant,
                         maxLines = 2, overflow = TextOverflow.Ellipsis)
+                    look.note?.let { note ->
+                        Row(verticalAlignment = Alignment.Top, horizontalArrangement = Arrangement.spacedBy(6.dp), modifier = Modifier.padding(top = 2.dp)) {
+                            Icon(NIcons.Notifications, L.t("پیام فروشنده", "Seller's message"), Modifier.size(16.dp).padding(top = 1.dp), tint = cs.primary)
+                            Text(note, style = MaterialTheme.typography.bodySmall.copy(fontSize = 13.sp), color = cs.onSurface,
+                                maxLines = 3, overflow = TextOverflow.Ellipsis)
+                        }
+                    }
                 }
                 if (refreshing && onRefresh != null) CircularProgressIndicator(Modifier.size(18.dp), strokeWidth = 2.dp)
                 Text(localDigits("$count"), style = MaterialTheme.typography.bodySmall.copy(fontSize = 13.sp), color = cs.onSurfaceVariant)
@@ -555,6 +567,8 @@ private fun SectionHeader(
                         onInterval?.let { MenuItem(L.t("به‌روزرسانی خودکار", "Auto update"), NIcons.Schedule) { menu = false; it() } }
                         onRename?.let { MenuItem(L.t("تغییر نام", "Rename"), NIcons.DriveFileRenameOutline) { menu = false; it() } }
                         onShare?.let { MenuItem(L.t("اشتراک‌گذاری", "Share"), NIcons.Share) { menu = false; it() } }
+                        onSupport?.let { MenuItem(L.t("پشتیبانی", "Support"), NIcons.SupportAgent) { menu = false; it() } }
+                        onWebPage?.let { MenuItem(L.t("صفحهٔ اشتراک", "Subscription page"), NIcons.Language) { menu = false; it() } }
                         onDelete?.let {
                             DropdownMenuItem({ Text(L.t("حذف", "Delete"), color = cs.error) }, { menu = false; it() },
                                 leadingIcon = { Icon(NIcons.Delete, null, tint = cs.error) })
@@ -572,6 +586,11 @@ private fun SectionHeader(
             }
         }
     }
+}
+
+/** Opens a subscription's support or web page link in the browser or Telegram. */
+private fun openPanelLink(url: String, onMessage: (String) -> Unit) {
+    if (!Platform.openLink(url)) onMessage(L.t("برنامه‌ای در این کامپیوتر این لینک را باز نمی‌کند", "No program on this computer opens this link"))
 }
 
 private fun sortLabel(s: ServerSort) = when (s) {

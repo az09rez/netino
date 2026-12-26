@@ -436,7 +436,7 @@ object XrayConfigBuilder {
         val x = server.xray ?: XrayOutbound()
         when (server.protocol) {
             // Flat "settings" (address, port and the user's fields side by side): Xray 26.12.22 removed the nested
-            // vnext[] / servers[] layout (the app ships 26.12.22; the desktop apps still 26.9.30, which takes it too). XrayConfigTest checks both.
+            // vnext[] / servers[] layout; every app pins 26.12.22 now. XrayConfigTest checks the pinned and the newest Xray.
             Protocol.VMESS -> {
                 put("protocol", "vmess")
                 putJsonObject("settings") {

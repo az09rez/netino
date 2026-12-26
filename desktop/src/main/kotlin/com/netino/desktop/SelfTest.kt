@@ -83,6 +83,8 @@ object SelfTest {
                 "ended $ended, after $after, restored $back".also { require(ended && after?.proxyOn == false && back?.flags == before?.flags) { it } }
             } finally { SystemProxy.disable() }
         }
+        // The DNS leak test's way: a query on the DNS test port answered by Xray's DNS module, as for a program
+        check("dns test port") { dnsTestPortTest() }
         check("fragment core") { (LocalRoutes.withFragmentCore { "socks ${it.port}" } ?: error("didn't start")) }
         check("offline delay") {
             val s = LinkParser.parse("vless://11111111-2222-3333-4444-555555555555@127.0.0.1:9?encryption=none&security=tls&sni=example.com&type=ws#t")!!
@@ -107,6 +109,32 @@ object SelfTest {
         check("full tunnel") { tunTest(iface) }
         check("kill switch recovery") { recoveryTest() }
         return failures
+    }
+
+    /** A DNS question to a dokodemo-door inbound tagged as the builder's DNS test one gets an answer from Xray's DNS module. */
+    private fun dnsTestPortTest(): String {
+        val port = java.net.DatagramSocket(0).use { it.localPort }
+        XrayCore.start("""{"log":{"loglevel":"error"},
+            "inbounds":[{"tag":"${XrayConfigBuilder.DNS_TEST}","listen":"127.0.0.1","port":$port,"protocol":"dokodemo-door",
+              "settings":{"address":"1.1.1.1","port":53,"network":"udp"}}],
+            "outbounds":[{"tag":"direct","protocol":"freedom"},{"tag":"dns-out","protocol":"dns"}],
+            "dns":{"servers":["1.1.1.1","8.8.8.8"],"queryStrategy":"UseIPv4"},
+            "routing":{"rules":[{"inboundTag":["${XrayConfigBuilder.DNS_TEST}"],"port":"53","outboundTag":"dns-out"}]}}""")
+        try {
+            Thread.sleep(500)
+            java.net.DatagramSocket().use { sock ->
+                sock.soTimeout = 8_000
+                val q = com.netino.vpn.core.DnsLeak.query("www.gstatic.com")
+                sock.send(java.net.DatagramPacket(q, q.size, java.net.InetAddress.getByAddress(byteArrayOf(127, 0, 0, 1)), port))
+                val buf = ByteArray(1500)
+                val p = java.net.DatagramPacket(buf, buf.size)
+                sock.receive(p)
+                val answers = ((buf[6].toInt() and 0xff) shl 8) or (buf[7].toInt() and 0xff)
+                return "${p.length} bytes, $answers answers".also { require(p.length > 12 && answers > 0) { it } }
+            }
+        } finally {
+            XrayCore.stop()
+        }
     }
 
     /** Linux: traffic through xray, and the desktop's proxy setting (GNOME / KDE) set and put back, when there is one. */

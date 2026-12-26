@@ -37,6 +37,24 @@ object Platform {
         }
     }
 
+    /**
+     * Opens a web page or a Telegram link (a subscription's support or own page) in the browser or Telegram.
+     * Only http(s) and tg: [com.netino.vpn.data.PanelHeaders.link] already dropped anything else. False if nothing opened it.
+     */
+    fun openLink(url: String): Boolean {
+        if (url.substringBefore(':').lowercase() !in setOf("http", "https", "tg")) return false
+        return runCatching {
+            if (isWindows) {
+                val d = java.awt.Desktop.getDesktop()
+                require(d.isSupported(java.awt.Desktop.Action.BROWSE))
+                d.browse(java.net.URI(url))
+            } else {
+                // Plain JVM browse() needs GNOME libraries; xdg-open works on every desktop
+                ProcessBuilder("xdg-open", url).redirectErrorStream(true).redirectOutput(ProcessBuilder.Redirect.DISCARD).start()
+            }
+        }.isSuccess
+    }
+
     /** True if [cmd] is on the PATH (Linux tools that may or may not be installed: gsettings, kwriteconfig6, ...). */
     fun has(cmd: String): Boolean = System.getenv("PATH").orEmpty().split(File.pathSeparator)
         .any { it.isNotEmpty() && File(it, cmd).canExecute() }
