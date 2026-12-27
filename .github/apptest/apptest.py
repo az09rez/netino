@@ -79,20 +79,40 @@ def keyboard_gone(timeout=10):
     time.sleep(0.8)
 
 
-def scroll_to(sel, times=10):
-    """Scrolls the page until [sel] shows. The swipe stays inside the list's own bounds: with the keyboard (or its
-    space) still at the bottom, a swipe across the middle of the screen starts outside the list and scrolls nothing."""
+def on_screen(text):
+    """Where [text] is in the screen's dump, or None. On the emulator the selector queries (wait, exists) sometimes
+    miss a button for 15 s and more while the dump already shows it, so the DNS leak step goes by the dump."""
+    for n in ET.fromstring(d.dump_hierarchy()).iter("node"):
+        a = n.attrib
+        if a.get("package") == PKG and a.get("text") == text:
+            x1, y1, x2, y2 = map(int, re.findall(r"\d+", a["bounds"]))
+            if x2 > x1 and y2 > y1:
+                return (x1 + x2) // 2, (y1 + y2) // 2
+    return None
+
+
+def scroll_to(text, times=8):
+    """Scrolls the page until [text] shows; the swipe stays inside the list's own bounds."""
     for _ in range(times):
-        if sel.wait(timeout=2):
+        if on_screen(text):
             return True
-        lists = [n for n in d(scrollable=True) if n.info["bounds"]["bottom"] - n.info["bounds"]["top"] > 200]
-        if lists:
-            b = max(lists, key=lambda n: n.info["bounds"]["bottom"] - n.info["bounds"]["top"]).info["bounds"]
-            x, h = (b["left"] + b["right"]) // 2, b["bottom"] - b["top"]
-            d.swipe(x, b["top"] + h * 0.8, x, b["top"] + h * 0.3, duration=0.3)
+        lists = [n.attrib["bounds"] for n in ET.fromstring(d.dump_hierarchy()).iter("node")
+                 if n.attrib.get("package") == PKG and n.attrib.get("scrollable") == "true"]
+        boxes = [tuple(map(int, re.findall(r"\d+", b))) for b in lists]
+        boxes = [b for b in boxes if b[3] - b[1] > 200]
+        if boxes:
+            x1, y1, x2, y2 = max(boxes, key=lambda b: b[3] - b[1])
+            x, h = (x1 + x2) // 2, y2 - y1
+            d.swipe(x, y1 + h * 0.8, x, y1 + h * 0.3, duration=0.3)
         else:
             d.swipe_ext("up", 0.4)
-    return sel.exists
+        time.sleep(1)
+    return bool(on_screen(text))
+
+
+def tap_on_screen(text, timeout=20):
+    xy = until(f"'{text}' on the screen", lambda: on_screen(text), timeout, 1)
+    d.click(*xy)
 
 
 def shot(name):
@@ -590,12 +610,12 @@ def _():
     search_for("dns leak", t("dns_leak_test"))
     tap(text=t("dns_leak_test"))
     assert d(className="android.widget.EditText").wait_gone(timeout=5), "the privacy page didn't open"
-    # The search scrolls to the card's text; the button is under it and may still be below the screen's edge,
-    # or under the keyboard that the search opened (its closing animation can hang on the emulator)
+    # The search scrolls to the card's text; the button is under it and may still be below the screen's edge.
+    # Found by the screen's dump, not a selector: see on_screen
     keyboard_gone()
-    if not scroll_to(d(text=t("dns_leak_start"))):
+    if not scroll_to(t("dns_leak_start")):
         layout()
-    tap(text=t("dns_leak_start"))
+    tap_on_screen(t("dns_leak_start"))
     found = re.escape(t("dns_leak_found").split("%")[0])
     outcomes = {"ok": d(text=t("dns_leak_ok")), "leak": d(textMatches=found + ".*"),
                 "none seen": d(text=t("dns_leak_none_seen")), "no answer": d(text=t("dns_leak_no_answer"))}
