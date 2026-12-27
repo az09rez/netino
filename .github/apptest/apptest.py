@@ -118,6 +118,18 @@ def explain():
         print(f"  | {e}")
 
 
+def layout():
+    """Every node with a text, a description or a scroll, with where it is: what the screen really had."""
+    try:
+        for n in ET.fromstring(d.dump_hierarchy()).iter("node"):
+            a = n.attrib
+            if a.get("package") == PKG and (a.get("text") or a.get("content-desc") or a.get("scrollable") == "true"):
+                print(f"  | node {a.get('bounds')} {a.get('class', '').split('.')[-1]} enabled={a.get('enabled')} "
+                      f"scroll={a.get('scrollable')} text={a.get('text', '')[:60]!r} desc={a.get('content-desc', '')[:60]!r}", flush=True)
+    except Exception as e:
+        print(f"  | layout: {e}")
+
+
 def open_app():
     sh(f"am start -n {PKG}/.ui.MainActivity")
 
@@ -581,7 +593,8 @@ def _():
     # The search scrolls to the card's text; the button is under it and may still be below the screen's edge,
     # or under the keyboard that the search opened (its closing animation can hang on the emulator)
     keyboard_gone()
-    scroll_to(d(text=t("dns_leak_start")))
+    if not scroll_to(d(text=t("dns_leak_start"))):
+        layout()
     tap(text=t("dns_leak_start"))
     found = re.escape(t("dns_leak_found").split("%")[0])
     outcomes = {"ok": d(text=t("dns_leak_ok")), "leak": d(textMatches=found + ".*"),
