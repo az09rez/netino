@@ -55,6 +55,8 @@ fun main(args: Array<String>) {
     // Windows: always as administrator. After the lock, so that a second start only shows the running Netino
     if (!Elevation.ensure(args)) kotlin.system.exitProcess(0)
     Repository.init(Store.context)
+    // A subscription that updates gets its servers tested in the background (Smart connection settings)
+    Repository.onSubscriptionUpdated = SubAutoTest::onUpdated
     XrayCore.init(Store.context)
     Controller.init()
     Toast.register()

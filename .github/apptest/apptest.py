@@ -9,7 +9,6 @@ languages. Servers are Xray on this machine (10.0.2.2 from the emulator), whose 
 Prints PASS / FAIL per step; each step ends with a screenshot in the output folder.
 """
 import json
-import html
 import re
 import subprocess
 import sys
@@ -68,6 +67,54 @@ def tap(text=None, desc=None, timeout=15):
     sel.click()
 
 
+def keyboard_up():
+    return "mInputShown=true" in sh("dumpsys input_method | grep -o 'mInputShown=[a-z]*'")
+
+
+def keyboard_gone(timeout=10):
+    """Waits for the keyboard and its closing animation; on a slow emulator they can keep part of the page covered."""
+    end = time.time() + timeout
+    while keyboard_up() and time.time() < end:
+        time.sleep(0.5)
+    time.sleep(0.8)
+
+
+def on_screen(text):
+    """Where [text] is in the screen's dump, or None. On the emulator the selector queries (wait, exists) sometimes
+    miss a button for 15 s and more while the dump already shows it, so the DNS leak step goes by the dump."""
+    for n in ET.fromstring(d.dump_hierarchy()).iter("node"):
+        a = n.attrib
+        if a.get("package") == PKG and a.get("text") == text:
+            x1, y1, x2, y2 = map(int, re.findall(r"\d+", a["bounds"]))
+            if x2 > x1 and y2 > y1:
+                return (x1 + x2) // 2, (y1 + y2) // 2
+    return None
+
+
+def scroll_to(text, times=8):
+    """Scrolls the page until [text] shows; the swipe stays inside the list's own bounds."""
+    for _ in range(times):
+        if on_screen(text):
+            return True
+        lists = [n.attrib["bounds"] for n in ET.fromstring(d.dump_hierarchy()).iter("node")
+                 if n.attrib.get("package") == PKG and n.attrib.get("scrollable") == "true"]
+        boxes = [tuple(map(int, re.findall(r"\d+", b))) for b in lists]
+        boxes = [b for b in boxes if b[3] - b[1] > 200]
+        if boxes:
+            x1, y1, x2, y2 = max(boxes, key=lambda b: b[3] - b[1])
+            x, h = (x1 + x2) // 2, y2 - y1
+            d.swipe(x, y1 + h * 0.8, x, y1 + h * 0.3, duration=0.3)
+        else:
+            d.swipe_ext("up", 0.4)
+        time.sleep(1)
+    return bool(on_screen(text))
+
+
+def tap_on_screen(text, timeout=20):
+    xy = until(f"'{text}' on the screen", lambda: on_screen(text), timeout, 1)
+    d.click(*xy)
+
+
 def shot(name):
     d.screenshot(str(OUT / f"{len(list(OUT.glob('*.png'))) + 1:02d}-{re.sub('[^A-Za-z0-9]+', '-', name)}.png"))
 
@@ -76,11 +123,11 @@ def explain():
     """What was going on, in the job's log: the screen's texts, the server's last connections, the system about the app."""
     try:
         texts = re.findall(r'(?:text|content-desc)="([^"]+)"', d.dump_hierarchy())
-        print("  | screen: " + " / ".join(dict.fromkeys(texts))[:2000])
+        print("  | screen: " + " / ".join(dict.fromkeys(texts))[:700])
         if ACCESS.exists():
             for l in ACCESS.read_text(errors="replace").splitlines()[-4:]:
                 print("  | server: " + l)
-        print(f"  | pid {sh(f'pidof {PKG}')}, VPN up: {vpn_up()}, time {sh('date +%T')}")
+        print(f"  | pid {sh(f'pidof {PKG}')}, VPN up: {vpn_up()}, keyboard up: {keyboard_up()}, time {sh('date +%T')}")
         log = subprocess.run(["adb", "logcat", "-d", "-b", "main,system,crash"], capture_output=True, text=True, errors="replace", timeout=60).stdout
         skip = ("uiautomator", "InputDispatcher", "BLASTBuffer", "InsetsController", "WindowManager", "ViewRootImpl", "OpenGLRenderer", "ImeTracker", "TaskSnapshot",
                 "AppWidgetService", "AiAiEcho", "ConnectivityService", "GnssNetwork", "WifiNetworkFactory")
@@ -89,6 +136,18 @@ def explain():
             print("  | " + l[6:260])
     except Exception as e:
         print(f"  | {e}")
+
+
+def layout():
+    """Every node with a text, a description or a scroll, with where it is: what the screen really had."""
+    try:
+        for n in ET.fromstring(d.dump_hierarchy()).iter("node"):
+            a = n.attrib
+            if a.get("package") == PKG and (a.get("text") or a.get("content-desc") or a.get("scrollable") == "true"):
+                print(f"  | node {a.get('bounds')} {a.get('class', '').split('.')[-1]} enabled={a.get('enabled')} "
+                      f"scroll={a.get('scrollable')} text={a.get('text', '')[:60]!r} desc={a.get('content-desc', '')[:60]!r}", flush=True)
+    except Exception as e:
+        print(f"  | layout: {e}")
 
 
 def open_app():
@@ -469,6 +528,15 @@ def search_for(text, title):
 def settings_search():
     open_app()
     tap(text=t("tab_settings"))
+    # A step that failed may have left a settings page open: Back to the categories, so one failure isn't two
+    for _ in range(3):
+        if d(className="android.widget.EditText").wait(timeout=2):
+            break
+        d.press("back")
+        time.sleep(0.7)
+        if not d(text=t("tab_settings")).exists:
+            open_app()
+            tap(text=t("tab_settings"))
     # What people type, in both languages whatever the app's own is -> the setting
     for i, (text, key) in enumerate([
         ("dns", "secure_dns"), ("دی ان اس", "secure_dns"),
@@ -542,20 +610,16 @@ def _():
     search_for("dns leak", t("dns_leak_test"))
     tap(text=t("dns_leak_test"))
     assert d(className="android.widget.EditText").wait_gone(timeout=5), "the privacy page didn't open"
-    # The search brings the whole card into view, its button included
-    start = d(text=t("dns_leak_start"))
-    assert start.wait(timeout=5), "the search didn't bring the test's button into view"
-    time.sleep(2)   # the page scrolls twice (see searchTarget); a tap on a moving button fails
-    tap(text=t("dns_leak_start"))
-    ok, leak = t("dns_leak_ok"), t("dns_leak_found").split("%")[0]
-    none_seen, no_answer = t("dns_leak_none_seen"), t("dns_leak_no_answer")
-
-    def result():
-        # From a fresh dump: after the search has scrolled the page, d(text=...) can keep missing what appears on it later
-        texts = [html.unescape(x) for x in re.findall(r'text="([^"]+)"', d.dump_hierarchy())]
-        return next((k for k, hit in (("ok", ok in texts), ("leak", any(x.startswith(leak) for x in texts)),
-                                      ("none seen", none_seen in texts), ("no answer", no_answer in texts)) if hit), None)
-    got = until("a result", result, 60, 1)
+    # The search scrolls to the card's text; the button is under it and may still be below the screen's edge.
+    # Found by the screen's dump, not a selector: see on_screen
+    keyboard_gone()
+    if not scroll_to(t("dns_leak_start")):
+        layout()
+    tap_on_screen(t("dns_leak_start"))
+    found = re.escape(t("dns_leak_found").split("%")[0])
+    outcomes = {"ok": d(text=t("dns_leak_ok")), "leak": d(textMatches=found + ".*"),
+                "none seen": d(text=t("dns_leak_none_seen")), "no answer": d(text=t("dns_leak_no_answer"))}
+    got = until("a result", lambda: next((k for k, v in outcomes.items() if v.exists), None), 60, 1)
     shot("dns-leak")
     # The test service is outside: its silence isn't the app's fault, a leak is
     assert got != "leak", "DNS servers in Iran answered the tunnel's DNS"
