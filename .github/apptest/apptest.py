@@ -67,6 +67,34 @@ def tap(text=None, desc=None, timeout=15):
     sel.click()
 
 
+def keyboard_up():
+    return "mInputShown=true" in sh("dumpsys input_method | grep -o 'mInputShown=[a-z]*'")
+
+
+def keyboard_gone(timeout=10):
+    """Waits for the keyboard and its closing animation; on a slow emulator they can keep part of the page covered."""
+    end = time.time() + timeout
+    while keyboard_up() and time.time() < end:
+        time.sleep(0.5)
+    time.sleep(0.8)
+
+
+def scroll_to(sel, times=10):
+    """Scrolls the page until [sel] shows. The swipe stays inside the list's own bounds: with the keyboard (or its
+    space) still at the bottom, a swipe across the middle of the screen starts outside the list and scrolls nothing."""
+    for _ in range(times):
+        if sel.wait(timeout=2):
+            return True
+        lists = [n for n in d(scrollable=True) if n.info["bounds"]["bottom"] - n.info["bounds"]["top"] > 200]
+        if lists:
+            b = max(lists, key=lambda n: n.info["bounds"]["bottom"] - n.info["bounds"]["top"]).info["bounds"]
+            x, h = (b["left"] + b["right"]) // 2, b["bottom"] - b["top"]
+            d.swipe(x, b["top"] + h * 0.8, x, b["top"] + h * 0.3, duration=0.3)
+        else:
+            d.swipe_ext("up", 0.4)
+    return sel.exists
+
+
 def shot(name):
     d.screenshot(str(OUT / f"{len(list(OUT.glob('*.png'))) + 1:02d}-{re.sub('[^A-Za-z0-9]+', '-', name)}.png"))
 
@@ -79,7 +107,7 @@ def explain():
         if ACCESS.exists():
             for l in ACCESS.read_text(errors="replace").splitlines()[-4:]:
                 print("  | server: " + l)
-        print(f"  | pid {sh(f'pidof {PKG}')}, VPN up: {vpn_up()}, time {sh('date +%T')}")
+        print(f"  | pid {sh(f'pidof {PKG}')}, VPN up: {vpn_up()}, keyboard up: {keyboard_up()}, time {sh('date +%T')}")
         log = subprocess.run(["adb", "logcat", "-d", "-b", "main,system,crash"], capture_output=True, text=True, errors="replace", timeout=60).stdout
         skip = ("uiautomator", "InputDispatcher", "BLASTBuffer", "InsetsController", "WindowManager", "ViewRootImpl", "OpenGLRenderer", "ImeTracker", "TaskSnapshot",
                 "AppWidgetService", "AiAiEcho", "ConnectivityService", "GnssNetwork", "WifiNetworkFactory")
@@ -468,6 +496,15 @@ def search_for(text, title):
 def settings_search():
     open_app()
     tap(text=t("tab_settings"))
+    # A step that failed may have left a settings page open: Back to the categories, so one failure isn't two
+    for _ in range(3):
+        if d(className="android.widget.EditText").wait(timeout=2):
+            break
+        d.press("back")
+        time.sleep(0.7)
+        if not d(text=t("tab_settings")).exists:
+            open_app()
+            tap(text=t("tab_settings"))
     # What people type, in both languages whatever the app's own is -> the setting
     for i, (text, key) in enumerate([
         ("dns", "secure_dns"), ("دی ان اس", "secure_dns"),
@@ -541,11 +578,10 @@ def _():
     search_for("dns leak", t("dns_leak_test"))
     tap(text=t("dns_leak_test"))
     assert d(className="android.widget.EditText").wait_gone(timeout=5), "the privacy page didn't open"
-    # The search scrolls to the card's text; the button is under it and may still be below the screen's edge
-    for _ in range(8):
-        if d(text=t("dns_leak_start")).wait(timeout=2):
-            break
-        d.swipe_ext("up", 0.4)
+    # The search scrolls to the card's text; the button is under it and may still be below the screen's edge,
+    # or under the keyboard that the search opened (its closing animation can hang on the emulator)
+    keyboard_gone()
+    scroll_to(d(text=t("dns_leak_start")))
     tap(text=t("dns_leak_start"))
     found = re.escape(t("dns_leak_found").split("%")[0])
     outcomes = {"ok": d(text=t("dns_leak_ok")), "leak": d(textMatches=found + ".*"),
