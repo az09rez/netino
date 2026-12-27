@@ -108,6 +108,7 @@ object SelfTest {
         check("default interface") { iface ?: error("not found") }
         check("full tunnel") { tunTest(iface) }
         check("kill switch recovery") { recoveryTest() }
+        check("kill switch leaks") { leakTest() }
         return failures
     }
 
@@ -251,6 +252,37 @@ object SelfTest {
             val left = KillSwitch.leftOver()
             return "blocked $blocked, internet back $back, tasks left $task, block left $left".also { require(blocked && back && task == "0" && !left) { it } }
         } finally {
+            runCatching { KillSwitch.disable() }
+        }
+    }
+
+    /**
+     * What a user's computer has and the runner doesn't: a program with its own "allow" rule in Windows Firewall (Store
+     * apps, many installers), and Windows Firewall turned off (another antivirus). Neither may get out while it is on.
+     */
+    private fun leakTest(): String {
+        require(Win.isAdmin) { "not administrator" }
+        val ps = System.getenv("SystemRoot") + "\\System32\\WindowsPowerShell\\v1.0\\powershell.exe"
+        val group = "'Netino self-test'"
+        val profiles = Win.powershell("Get-NetFirewallProfile | ForEach-Object { \"FW \" + ${'$'}_.Name + \"=\" + ${'$'}_.Enabled }")
+            .lines().filter { it.startsWith("FW ") }.map { it.removePrefix("FW ").trim().split('=') }
+        try {
+            KillSwitch.enable()
+            val plain = !psFetch()
+            Win.powershell("New-NetFirewallRule -Group $group -DisplayName 'Netino self-test: allowed program' -Direction Outbound -Action Allow -Program ${Win.psQuote(ps)} | Out-Null")
+            val allowRule = !psFetch()
+            Win.powershell("Get-NetFirewallRule -Group $group -ErrorAction SilentlyContinue | Remove-NetFirewallRule")
+            Win.powershell("Set-NetFirewallProfile -All -Enabled False")
+            val firewallOff = !psFetch()
+            profiles.forEach { (n, e) -> Win.powershell("Set-NetFirewallProfile -Name '$n' -Enabled $e") }
+            KillSwitch.disable()
+            val released = psFetch()
+            return "blocked: plain $plain, program with an allow rule $allowRule, firewall off $firewallOff; released $released".also {
+                require(plain && allowRule && firewallOff && released) { it }
+            }
+        } finally {
+            runCatching { Win.powershell("Get-NetFirewallRule -Group $group -ErrorAction SilentlyContinue | Remove-NetFirewallRule") }
+            profiles.forEach { (n, e) -> runCatching { Win.powershell("Set-NetFirewallProfile -Name '$n' -Enabled $e") } }
             runCatching { KillSwitch.disable() }
         }
     }
