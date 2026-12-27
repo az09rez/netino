@@ -99,15 +99,31 @@ class DesktopFilesTest {
         assertNotEquals(h, AppLock.hash("رمز1234"), "salted")
     }
 
-    @Test fun recoveryPutsTheFirewallBack() {
+    @Test fun olderVersionsFirewallIsPutBack() {
         val saved = "Domain=NotConfigured=True\nPrivate=Allow=True\nPublic=Block=True\nEvil'; calc=Allow=True\nPublic=Foo=True"
-        val c = KillSwitch.restoreCommands(saved)
+        val c = KillSwitch.Legacy.restoreCommands(saved)
         assertTrue("Set-NetFirewallProfile -Name 'Private' -DefaultOutboundAction Allow" in c)
         assertTrue("Set-NetFirewallProfile -Name 'Public' -DefaultOutboundAction Block" in c, "the user's own policy")
         assertFalse(c.any { "calc" in it || "Foo" in it })
-        assertTrue(KillSwitch.restoreCommands("").first().contains("-All -DefaultOutboundAction NotConfigured"), "nothing saved: Windows' default")
-        val script = KillSwitch.recoveryScript(saved, 42, "Netino")
-        assertTrue("Get-Process -Id 42" in script && script.endsWith("Unregister-ScheduledTask -TaskName '${KillSwitch.TASK}' -Confirm:\$false"))
-        assertFalse('"' in script, "it is quoted as one argument")
+        assertTrue(KillSwitch.Legacy.restoreCommands("").first().contains("-All -DefaultOutboundAction NotConfigured"), "nothing saved: Windows' default")
+    }
+
+    @Test fun killSwitchFilters() {
+        assertEquals(0xAC130001.toInt(), Wfp.v4(KillSwitch.TUN_V4))
+        val m = com.sun.jna.Memory(16)
+        with(Wfp) { m.putGuid(0, java.util.UUID.fromString("c38d57d1-05a7-4c33-904f-7fbceee60e82")) }
+        assertEquals("d1578dc3a705334c904f7fbceee60e82", m.getByteArray(0, 16).joinToString("") { "%02x".format(it) }, "GUID as Windows lays it out")
+        val rules = Wfp.rules(listOf("C:\\Netino\\Netino.exe", "C:\\Netino\\xray.exe"), KillSwitch.TUN_V4, KillSwitch.TUN_V6, "C:\\Windows\\System32\\svchost.exe")
+        for (f in Wfp.Family.entries) {
+            val fam = rules.filter { it.family == f }
+            val blocks = fam.filter { !it.permit }
+            assertEquals(1, blocks.size, "one block per family")
+            assertTrue(blocks.single().conds.isEmpty() && blocks.single().weight == 0, "it blocks everything, below every permit")
+            assertTrue(fam.filter { it.permit }.all { it.weight > 0 && it.conds.isNotEmpty() }, "no permit without a condition")
+            assertTrue(fam.any { r -> r.conds.any { it == Wfp.Cond.App("C:\\Netino\\xray.exe") } }, "Xray gets out")
+        }
+        // Windows' DNS client only to port 53, never svchost as a whole
+        val dns = rules.filter { r -> r.conds.any { it is Wfp.Cond.App && it.path.endsWith("svchost.exe") } }
+        assertTrue(dns.isNotEmpty() && dns.all { r -> r.conds.contains(Wfp.Cond.RemotePort(53)) })
     }
 }

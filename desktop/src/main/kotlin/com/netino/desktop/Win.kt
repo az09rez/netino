@@ -30,10 +30,13 @@ object Win {
         val p = ProcessBuilder("powershell.exe", "-NoProfile", "-NonInteractive", "-ExecutionPolicy", "Bypass", "-Command", "-")
             .redirectErrorStream(true).start()
         p.outputStream.use { it.write(("\$ErrorActionPreference = 'Stop'\n" + script + "\nexit 0\n").toByteArray()) }
-        val out = p.inputStream.bufferedReader().readText()
+        // Read on the side: reading first would wait for PowerShell to end, however long it takes, and the timeout
+        // below would never come
+        val out = java.util.concurrent.CompletableFuture.supplyAsync { p.inputStream.bufferedReader().readText() }
         if (!p.waitFor(timeoutSec, TimeUnit.SECONDS)) { p.destroyForcibly(); error("PowerShell timed out") }
-        check(p.exitValue() == 0) { out.trim().lines().lastOrNull { it.isNotBlank() } ?: "PowerShell failed" }
-        return out
+        val text = runCatching { out.get(5, TimeUnit.SECONDS) }.getOrDefault("")
+        check(p.exitValue() == 0) { text.trim().lines().lastOrNull { it.isNotBlank() } ?: "PowerShell failed" }
+        return text
     }
 
     private interface Dwm : com.sun.jna.Library {

@@ -111,7 +111,15 @@ fun main(args: Array<String>) {
         val reduceMotion by Prefs.reduceMotionFlow.collectAsState()
         val state by Controller.state.collectAsState()
         val icon = painterResource("netino.png")
-        fun quit() { Controller.shutdown(); exitApplication() }
+        // The window goes at once and the clean-up runs off the UI thread (it once froze the window white for as long
+        // as it took); whatever is still going after a few seconds ends with the process (the kill switch's block too)
+        fun quit() {
+            visible = false
+            kotlin.concurrent.thread(name = "exit") {
+                kotlin.concurrent.thread(isDaemon = true, name = "shutdown") { Controller.shutdown() }.join(8_000)
+                kotlin.system.exitProcess(0)
+            }
+        }
 
         // Windows notifications from the tray icon
         val trayState = androidx.compose.ui.window.rememberTrayState()

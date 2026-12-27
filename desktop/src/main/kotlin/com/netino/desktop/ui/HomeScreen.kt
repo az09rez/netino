@@ -148,7 +148,9 @@ fun HomeScreen(
     // The kill switch (or a proxy left pointing at Netino) keeps the internet closed while it is off
     val stuck by Controller.killStuck.collectAsState()
     val held by Controller.proxyHeld.collectAsState()
-    val killed = state !is ConnState.Connected && (stuck || held || KillSwitch.active)
+    // A flow, not a look at the moment: after "Release" (done in the background) the banner goes as soon as the block does
+    val blockOn by KillSwitch.on.collectAsState()
+    val killed = state !is ConnState.Connected && (stuck || held || blockOn)
 
     val look = when {
         search != null -> ConnectLook.SEARCHING

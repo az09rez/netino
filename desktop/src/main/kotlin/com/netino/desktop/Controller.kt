@@ -247,7 +247,10 @@ object Controller {
     }
 
     /** Called on exit: never leave Windows pointing at a proxy that is gone (or the kill switch on). */
+    private val shutDown = java.util.concurrent.atomic.AtomicBoolean(false)
     fun shutdown() {
+        // Once: the exit hook calls it again after quit(), and must not wait on what quit() gave up waiting for
+        if (!shutDown.compareAndSet(false, true)) return
         monitorJob?.cancel()
         cleanup()
         releaseKillSwitch()
