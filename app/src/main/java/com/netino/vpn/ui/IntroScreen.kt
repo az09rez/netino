@@ -1,5 +1,7 @@
 package com.netino.vpn.ui
 
+import androidx.compose.ui.focus.focusRequester
+import androidx.compose.runtime.LaunchedEffect
 import android.app.Activity
 import androidx.activity.compose.BackHandler
 import androidx.compose.animation.animateContentSize
@@ -139,8 +141,11 @@ fun IntroScreen(needsNotifications: Boolean, onNotifications: () -> Unit, onDone
                             .semantics { role = Role.Tab; selected = on; contentDescription = label })
                     }
                 }
+                // TV: the remote starts on this button, so OK walks through the pages
+                val nextFocus = remember { androidx.compose.ui.focus.FocusRequester() }
+                if (LocalTv.current) LaunchedEffect(Unit) { kotlinx.coroutines.delay(150); runCatching { nextFocus.requestFocus() } }
                 Button(onClick = { if (last) onDone() else go(pager.currentPage + 1) }, shape = RoundedCornerShape(18.dp),
-                    modifier = Modifier.heightIn(min = ActionHeight)) {
+                    modifier = Modifier.heightIn(min = ActionHeight).then(Modifier.focusRequester(nextFocus))) {
                     Text(stringResource(if (last) R.string.intro_start else R.string.intro_next),
                         style = MaterialTheme.typography.titleMedium.copy(fontSize = 16.sp), fontWeight = FontWeight.SemiBold,
                         modifier = Modifier.padding(start = 12.dp))

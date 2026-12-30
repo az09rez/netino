@@ -130,7 +130,9 @@ internal fun AppList(selected: Set<String>, enabled: Boolean, onToggle: (String,
     LaunchedEffect(Unit) {
         apps = withContext(Dispatchers.IO) {
             val pm = ctx.packageManager
-            pm.queryIntentActivities(Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_LAUNCHER), 0)
+            // Phone apps, and on a TV also the apps only on its home row (many TV apps have no phone launcher)
+            listOf(Intent.CATEGORY_LAUNCHER, Intent.CATEGORY_LEANBACK_LAUNCHER)
+                .flatMap { pm.queryIntentActivities(Intent(Intent.ACTION_MAIN).addCategory(it), 0) }
                 .map { it.activityInfo.applicationInfo }
                 .distinctBy { it.packageName }
                 .filter { it.packageName != ctx.packageName }

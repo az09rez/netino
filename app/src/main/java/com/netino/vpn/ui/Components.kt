@@ -27,6 +27,7 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.interaction.MutableInteractionSource
+import androidx.compose.foundation.interaction.collectIsFocusedAsState
 import androidx.compose.foundation.interaction.collectIsPressedAsState
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -42,6 +43,11 @@ import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.fillMaxHeight
+import androidx.compose.foundation.selection.selectableGroup
+import androidx.compose.foundation.Image
+import androidx.compose.ui.res.painterResource
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.foundation.selection.selectable
 import androidx.compose.foundation.selection.toggleable
 import androidx.compose.foundation.shape.CircleShape
@@ -286,7 +292,7 @@ data class ConnectSize(val button: Int, val halo: Int, val icon: Int) {
 @Composable
 fun ConnectButton(
     look: ConnectLook, size: ConnectSize, label: String, stateLabel: String,
-    searchProgress: Float = 0f, enabled: Boolean = true, onClick: () -> Unit,
+    searchProgress: Float = 0f, enabled: Boolean = true, modifier: Modifier = Modifier, onClick: () -> Unit,
 ) {
     val motion = LocalMotion.current
     val st = MaterialTheme.status
@@ -330,7 +336,9 @@ fun ConnectButton(
     // Press: 0.96 and a tap; state change: icon 0.92 → 1; error: shake ±6dp × 3 and an error tap
     val interaction = remember { MutableInteractionSource() }
     val pressed by interaction.collectIsPressedAsState()
-    val press by animateFloatAsState(if (pressed) 0.96f else 1f, motion.spec(Motion.Press), label = "press")
+    // Remote / keyboard focus (TV): a ring around the button and a little larger
+    val focused by interaction.collectIsFocusedAsState()
+    val press by animateFloatAsState(if (pressed) 0.96f else if (focused) 1.04f else 1f, motion.spec(Motion.Press), label = "press")
     val iconPop = remember { Animatable(1f) }
     val shake = remember { Animatable(0f) }
     LaunchedEffect(look) {
@@ -369,12 +377,14 @@ fun ConnectButton(
                 if (searchFrac > 0f) drawArc(primary, -90f, 360f * searchFrac, false, Offset(inset, inset), arcSize,
                     style = Stroke(strokePx, cap = StrokeCap.Round))
             }
+            if (focused) drawCircle(primary, radius = (size.button / 2f + 9f).dp.toPx(), style = Stroke(4.dp.toPx()))
         }
         Box(
             Modifier.size(size.button.dp).scale(press).clip(CircleShape)
                 .background(fill)
                 .background(BrandGradient, alpha = gradient)
                 .border(BorderStroke(3.dp, ring), CircleShape)
+                .then(modifier)
                 .clickable(interactionSource = interaction, indication = ripple(), enabled = enabled, role = Role.Button) {
                     haptics.performHapticFeedback(HapticFeedbackType.LongPress)
                     onClick()
@@ -591,6 +601,42 @@ fun NetinoNavBar(items: List<NavEntry>, selected: Int, onSelect: (Int) -> Unit) 
                         fontWeight = if (on) FontWeight.SemiBold else FontWeight.Medium,
                         color = if (on) MaterialTheme.colorScheme.onSurface else MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1)
                 }
+            }
+        }
+    }
+}
+
+/**
+ * The same four tabs as [NetinoNavBar], down the start side: on a TV (and a tablet on its side) the screen is wide and
+ * short, so a bottom bar would take height the content needs. On TV the remote reaches it with left (right in Persian).
+ */
+@Composable
+fun NetinoNavRail(items: List<NavEntry>, selected: Int, modifier: Modifier = Modifier, onSelect: (Int) -> Unit) {
+    val motion = LocalMotion.current
+    Column(
+        modifier.fillMaxHeight().width(112.dp).background(MaterialTheme.colorScheme.surfaceContainer).padding(vertical = 16.dp, horizontal = 8.dp)
+            .selectableGroup(),
+        verticalArrangement = Arrangement.spacedBy(12.dp, Alignment.CenterVertically),
+        horizontalAlignment = Alignment.CenterHorizontally,
+    ) {
+        Image(painterResource(R.drawable.logo), null, Modifier.size(40.dp))
+        Spacer(Modifier.height(8.dp))
+        items.forEachIndexed { i, item ->
+            val on = i == selected
+            val pill by animateFloatAsState(if (on) 1f else 0f, motion.spec(200), label = "pill")
+            Column(
+                Modifier.fillMaxWidth().heightIn(min = 64.dp).clip(MaterialTheme.shapes.medium)
+                    .selectable(on, role = Role.Tab, onClick = { onSelect(i) }).padding(vertical = 6.dp),
+                horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(4.dp),
+            ) {
+                Box(Modifier.size(64.dp, 34.dp), contentAlignment = Alignment.Center) {
+                    Box(Modifier.size((64 * pill).dp, 34.dp).clip(CircleShape).background(MaterialTheme.colorScheme.primaryContainer))
+                    Icon(if (on) item.selectedIcon else item.icon, null, Modifier.size(26.dp),
+                        tint = if (on) MaterialTheme.colorScheme.onPrimaryContainer else MaterialTheme.colorScheme.onSurfaceVariant)
+                }
+                Text(item.label, style = MaterialTheme.typography.labelLarge.copy(fontSize = 14.sp),
+                    fontWeight = if (on) FontWeight.SemiBold else FontWeight.Medium, textAlign = TextAlign.Center,
+                    color = if (on) MaterialTheme.colorScheme.onSurface else MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 2)
             }
         }
     }

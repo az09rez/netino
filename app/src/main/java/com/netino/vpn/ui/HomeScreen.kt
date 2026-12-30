@@ -1,5 +1,9 @@
 package com.netino.vpn.ui
 
+import androidx.compose.foundation.layout.fillMaxHeight
+import androidx.compose.foundation.lazy.LazyListScope
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusRequester
 import android.content.ClipData
 import android.content.ClipboardManager
 import android.content.Context
@@ -200,87 +204,109 @@ fun HomeScreen(
     // Open / closed only for home: a category closed on the servers tab still shows its servers here
     var closed by remember { mutableStateOf(emptySet<String>()) }
 
-    Column(modifier.fillMaxSize().statusBarsPadding()) {
-        HomeHeader(onGuide, onFinder = { finder = true })
-        LazyColumn(
-            Modifier.weight(1f),
-            contentPadding = PaddingValues(start = 16.dp, end = 16.dp, bottom = 16.dp),
-            verticalArrangement = Arrangement.spacedBy(10.dp),
-        ) {
-            item(key = "banners") {
-                Column {
-                    Banner(idle && netState == NationalNet.State.NATIONAL && !killed, BannerKind.WARN, Icons.Outlined.PublicOff,
-                        stringResource(R.string.national_banner), stringResource(R.string.national_banner_btn), onNational)
-                    Banner(killed, BannerKind.BAD, Icons.Outlined.GppMaybe, stringResource(R.string.kill_banner), stringResource(R.string.unblock)) {
-                        runCatching { ctx.startActivity(Intent(Settings.ACTION_VPN_SETTINGS)) }
-                    }
-                    ReconnectBanner()
+    // TV / wide: the connect side (button, status, the server in use) on the start, the server list beside it
+    val wide = isWideLayout()
+    val tv = LocalTv.current
+    // On a TV the remote starts on the connect button, so OK connects at once
+    val connectFocus = remember { FocusRequester() }
+    if (tv) LaunchedEffect(Unit) { delay(150); runCatching { connectFocus.requestFocus() } }
+    val heroItems: LazyListScope.() -> Unit = {
+        item(key = "banners") {
+            Column {
+                Banner(idle && netState == NationalNet.State.NATIONAL && !killed, BannerKind.WARN, Icons.Outlined.PublicOff,
+                    stringResource(R.string.national_banner), stringResource(R.string.national_banner_btn), onNational)
+                Banner(killed, BannerKind.BAD, Icons.Outlined.GppMaybe, stringResource(R.string.kill_banner), stringResource(R.string.unblock)) {
+                    runCatching { ctx.startActivity(Intent(Settings.ACTION_VPN_SETTINGS)) }
+                }
+                ReconnectBanner()
+            }
+        }
+
+        item(key = "hero") {
+            // WARP needs no servers: from off it works on an empty list too
+            val warpOn = actionsOn || (empty && idle && search == null && reconnect == null)
+            Hero(look, state, search, size, empty, killed, actionsOn, warpOn, errorFirst = state is VpnState.Error,
+                onToggle = onToggle, onFastest = onFastest, onWarp = onWarp, connectModifier = Modifier.focusRequester(connectFocus))
+        }
+
+        if (state is VpnState.Connected) {
+            item(key = "traffic") { TrafficCard(traffic) }
+            item(key = "exit") { ExitCard() }
+        }
+
+        search?.let { s -> item(key = "search") { SearchCard(s) } }
+    }
+    // The server in use (or chosen), the last one that worked, the speed test
+    val currentItems: LazyListScope.() -> Unit = {
+        if (!empty) {
+            // Last: the server in use (or chosen), and when off the last one that worked
+            item(key = "current") {
+                val connected = state as? VpnState.Connected
+                val auto = (connected?.pool ?: 1) > 1
+                val current = connected?.server ?: selected
+                if (current != null) ServerCard(
+                    caption = if (auto) stringResource(R.string.auto_mode, connected!!.pool) else stringResource(R.string.current_server),
+                    name = if (auto) scopeLabel(settings.fastestScope) else current.name,
+                    avatar = { if (auto) IconAvatar(Icons.Outlined.AutoMode) else ServerAvatar(current.protocol) },
+                    pill = { if (state is VpnState.Error) LatencyPill(-2) else PingPill(servers.firstOrNull { it.id == current.id } ?: current) },
+                    onClick = { picker = true },
+                )
+            }
+            if (state is VpnState.Disconnected && search == null) {
+                item(key = "last") {
+                    val last = remember(servers) { VpnController.lastSuccessful() }
+                    last?.let { (server, time) -> LastConnectionCard(server, time) { onPick(server) } }
                 }
             }
-
-            item(key = "hero") {
-                // WARP needs no servers: from off it works on an empty list too
-                val warpOn = actionsOn || (empty && idle && search == null && reconnect == null)
-                Hero(look, state, search, size, empty, killed, actionsOn, warpOn, errorFirst = state is VpnState.Error,
-                    onToggle = onToggle, onFastest = onFastest, onWarp = onWarp)
-            }
-
-            if (state is VpnState.Connected) {
-                item(key = "traffic") { TrafficCard(traffic) }
-                item(key = "exit") { ExitCard() }
-            }
-
-            search?.let { s -> item(key = "search") { SearchCard(s) } }
-
-            if (empty) item(key = "empty") { EmptyCards(onAddServer, onWarp, onGuide) }
-            else {
-                // Categories: the one picked is also where "fastest" searches
-                item(key = "scopes") { ScopeChips(scopes, settings.fastestScope) }
-                for (sec in sections) {
-                    val open = sec.key !in closed
-                    item(key = "h_${sec.key}") {
-                        HomeSectionHeader(sec.title, sec.servers.size, open, sec.servers.any { it.id == connectedId },
-                            Modifier.animateItem()) { closed = if (sec.key in closed) closed - sec.key else closed + sec.key }
-                    }
-                    if (open) items(sec.servers, key = { "${sec.key}/${it.id}" }) { s ->
-                        val starred = s.id in settings.favorites
-                        ServerItem(
-                            s, selected = s.id == selected?.id, connected = s.id == connectedId, onClick = { onPick(s) },
-                            container = MaterialTheme.colorScheme.surfaceContainer,
-                            subtitle = protocolLine(s),
-                            modifier = Modifier.animateItem(),
-                            trailing = { StarButton(s, starred) },
-                        )
-                    }
+            if (state is VpnState.Connected) item(key = "speed") { HomeSpeedTest() }
+        }
+    }
+    val listItems: LazyListScope.() -> Unit = {
+        if (empty) item(key = "empty") { EmptyCards(onAddServer, onWarp, onGuide) }
+        else {
+            // Categories: the one picked is also where "fastest" searches
+            item(key = "scopes") { ScopeChips(scopes, settings.fastestScope) }
+            for (sec in sections) {
+                val open = sec.key !in closed
+                item(key = "h_${sec.key}") {
+                    HomeSectionHeader(sec.title, sec.servers.size, open, sec.servers.any { it.id == connectedId },
+                        Modifier.animateItem()) { closed = if (sec.key in closed) closed - sec.key else closed + sec.key }
                 }
-
-                // Last: the server in use (or chosen), and when off the last one that worked
-                item(key = "current") {
-                    val connected = state as? VpnState.Connected
-                    val auto = (connected?.pool ?: 1) > 1
-                    val current = connected?.server ?: selected
-                    if (current != null) ServerCard(
-                        caption = if (auto) stringResource(R.string.auto_mode, connected!!.pool) else stringResource(R.string.current_server),
-                        name = if (auto) scopeLabel(settings.fastestScope) else current.name,
-                        avatar = { if (auto) IconAvatar(Icons.Outlined.AutoMode) else ServerAvatar(current.protocol) },
-                        pill = { if (state is VpnState.Error) LatencyPill(-2) else PingPill(servers.firstOrNull { it.id == current.id } ?: current) },
-                        onClick = { picker = true },
+                if (open) items(sec.servers, key = { "${sec.key}/${it.id}" }) { s ->
+                    val starred = s.id in settings.favorites
+                    ServerItem(
+                        s, selected = s.id == selected?.id, connected = s.id == connectedId, onClick = { onPick(s) },
+                        container = MaterialTheme.colorScheme.surfaceContainer,
+                        subtitle = protocolLine(s),
+                        modifier = Modifier.animateItem(),
+                        trailing = { StarButton(s, starred) },
                     )
                 }
-                if (state is VpnState.Disconnected && search == null) {
-                    item(key = "last") {
-                        val last = remember(servers) { VpnController.lastSuccessful() }
-                        last?.let { (server, time) -> LastConnectionCard(server, time) { onPick(server) } }
-                    }
-                }
-                if (state is VpnState.Connected) item(key = "speed") { HomeSpeedTest() }
-                if (actionsOn) item(key = "emergency") {
-                    TextButton(onClick = { emergencyOpen = true }, modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp)) {
-                        Text(stringResource(R.string.emergency_button), style = MaterialTheme.typography.bodyMedium.copy(textDecoration = TextDecoration.Underline),
-                            textAlign = TextAlign.Center)
-                    }
-                }
             }
+        }
+    }
+    // Under everything: the emergency rescue, while off
+    val emergencyItems: LazyListScope.() -> Unit = {
+        if (!empty && actionsOn) item(key = "emergency") {
+            TextButton(onClick = { emergencyOpen = true }, modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp)) {
+                Text(stringResource(R.string.emergency_button), style = MaterialTheme.typography.bodyMedium.copy(textDecoration = TextDecoration.Underline),
+                    textAlign = TextAlign.Center)
+            }
+        }
+    }
+
+    Column(modifier.fillMaxSize().statusBarsPadding()) {
+        HomeHeader(onGuide, onFinder = { finder = true })
+        val pad = PaddingValues(start = 16.dp, end = 16.dp, bottom = 16.dp)
+        if (wide) Row(Modifier.weight(1f).fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            LazyColumn(Modifier.weight(0.44f).fillMaxHeight(), contentPadding = pad, verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                heroItems(); currentItems()
+            }
+            LazyColumn(Modifier.weight(0.56f).fillMaxHeight(), contentPadding = pad, verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                listItems(); emergencyItems()
+            }
+        } else LazyColumn(Modifier.weight(1f), contentPadding = pad, verticalArrangement = Arrangement.spacedBy(10.dp)) {
+            heroItems(); listItems(); currentItems(); emergencyItems()
         }
     }
 
@@ -340,6 +366,7 @@ private fun HomeHeader(onGuide: () -> Unit, onFinder: () -> Unit) {
 private fun Hero(
     look: ConnectLook, state: VpnState, search: SearchProgress?, size: ConnectSize, empty: Boolean, killed: Boolean,
     actionsOn: Boolean, warpOn: Boolean, errorFirst: Boolean, onToggle: () -> Unit, onFastest: () -> Unit, onWarp: () -> Unit,
+    connectModifier: Modifier = Modifier,
 ) {
     val st = MaterialTheme.status
     val title = when {
@@ -364,6 +391,7 @@ private fun Hero(
             stateLabel = title,
             searchProgress = searchFraction(search),
             enabled = !empty,
+            modifier = connectModifier,
             onClick = onToggle,
         )
         Spacer(Modifier.height(8.dp))

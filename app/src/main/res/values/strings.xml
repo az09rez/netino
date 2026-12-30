@@ -738,4 +738,14 @@
     <string name="dns_leak_none_seen">No DNS server asked: try again</string>
     <string name="dns_leak_exit">Seen from: %1$s</string>
     <string name="dns_leak_no_answer">The test service didn\'t answer. Try again in a moment.</string>
+
+    <!-- Android TV -->
+    <string name="add_from_phone">Send from phone</string>
+    <string name="from_phone_steps">On your phone, join the same Wi-Fi as this TV and scan this code with the camera (or type the address below in its browser). Paste a config link, a subscription address or a config there and send it.</string>
+    <string name="from_phone_waiting">Waiting for your phone…</string>
+    <string name="from_phone_received">Received from the phone: %1$s</string>
+    <string name="from_phone_no_network">This TV has no Wi-Fi or Ethernet address. Connect it to your network and open this again.</string>
+    <string name="no_app_for_this">This device has no app for this. Use \"Send from phone\" instead.</string>
+    <string name="vpn_missing_title">This TV can\'t ask for VPN permission</string>
+    <string name="vpn_missing_body">Android\'s \"allow VPN\" window is missing on this device, so Netino can\'t connect yet. A computer on the same network can allow it once with ADB (turn on USB / network debugging in the TV\'s developer options):</string>
 </resources>

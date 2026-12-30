@@ -36,6 +36,8 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.navigationBarsPadding
+import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.DataUsage
 import androidx.compose.material.icons.filled.Dns
@@ -60,6 +62,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.res.stringResource
 import androidx.core.content.IntentCompat
@@ -165,7 +168,23 @@ class MainActivity : FragmentActivity() {
 
     private fun launchVpnPermission(action: () -> Unit) {
         val intent = VpnService.prepare(this) ?: return action()
-        afterPermission = action; ownScreen = true; vpnPermission.launch(intent)
+        afterPermission = action; ownScreen = true
+        // Some TVs and boxes leave out Android's "allow VPN" screen: say how to allow it instead of crashing
+        try { vpnPermission.launch(intent) } catch (_: android.content.ActivityNotFoundException) {
+            afterPermission = null; ownScreen = false; vpnMissing = true
+        }
+    }
+
+    /** Android's "allow VPN" screen isn't on this device (some TVs): how to allow Netino another way. */
+    private var vpnMissing by mutableStateOf(false)
+
+    /** Opens one of our own pickers; a TV may have no app for it (no file manager, no gallery), which is said instead. */
+    private fun launchOwn(launch: () -> Unit) {
+        ownScreen = true
+        try { launch() } catch (_: android.content.ActivityNotFoundException) {
+            ownScreen = false
+            Toast.makeText(this, R.string.no_app_for_this, Toast.LENGTH_LONG).show()
+        }
     }
 
     private fun needsNotifications() = Build.VERSION.SDK_INT >= 33 &&
@@ -199,7 +218,11 @@ class MainActivity : FragmentActivity() {
                 else window.clearFlags(WindowManager.LayoutParams.FLAG_SECURE)
             }
             AppTheme(settings.theme, settings.batterySaver) {
-                if (locked) LockScreen(onUnlock = { authenticate() }) else AppRoot()
+                // TV: every screen keeps clear of the edges that older TVs crop
+                val tvRoot = if (LocalTv.current) Modifier.fillMaxSize().background(MaterialTheme.colorScheme.background).padding(Tv.Overscan) else Modifier
+                androidx.compose.foundation.layout.Box(tvRoot) {
+                    if (locked) LockScreen(onUnlock = { authenticate() }) else AppRoot()
+                }
                 vpnAsk?.let { action ->
                     androidx.compose.material3.AlertDialog(
                         onDismissRequest = { vpnAsk = null },
@@ -214,6 +237,26 @@ class MainActivity : FragmentActivity() {
                         dismissButton = { androidx.compose.material3.TextButton(onClick = { vpnAsk = null }) { Text(stringResource(R.string.cancel)) } },
                     )
                 }
+                if (vpnMissing) androidx.compose.material3.AlertDialog(
+                    onDismissRequest = { vpnMissing = false },
+                    icon = { Icon(Icons.Outlined.VpnKey, null) },
+                    title = { Text(stringResource(R.string.vpn_missing_title)) },
+                    text = {
+                        Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                            Text(stringResource(R.string.vpn_missing_body))
+                            // A command: reads left to right in both languages
+                            androidx.compose.runtime.CompositionLocalProvider(
+                                androidx.compose.ui.platform.LocalLayoutDirection provides androidx.compose.ui.unit.LayoutDirection.Ltr,
+                            ) {
+                                androidx.compose.foundation.text.selection.SelectionContainer {
+                                    Text("adb shell appops set $packageName ACTIVATE_VPN allow",
+                                        fontFamily = androidx.compose.ui.text.font.FontFamily.Monospace, style = MaterialTheme.typography.bodySmall)
+                                }
+                            }
+                        }
+                    },
+                    confirmButton = { androidx.compose.material3.TextButton(onClick = { vpnMissing = false }) { Text(stringResource(R.string.close)) } },
+                )
                 if (panicAsk) androidx.compose.material3.AlertDialog(
                     onDismissRequest = { panicAsk = false },
                     title = { Text(stringResource(R.string.panic_wipe)) },
@@ -349,19 +392,16 @@ class MainActivity : FragmentActivity() {
                 AutoConnectScreen(onBack = { autoOpen = false })
                 return@AnimatedContent
             }
-            Scaffold(
-                containerColor = MaterialTheme.colorScheme.background,
-                contentWindowInsets = androidx.compose.foundation.layout.WindowInsets(0),
-                bottomBar = {
-                    NetinoNavBar(listOf(
-                        NavEntry(stringResource(R.string.tab_home), Icons.Outlined.Shield, Icons.Filled.Shield),
-                        NavEntry(stringResource(R.string.tab_servers), Icons.Outlined.Dns, Icons.Filled.Dns),
-                        NavEntry(stringResource(R.string.tab_usage), Icons.Outlined.DataUsage, Icons.Filled.DataUsage),
-                        NavEntry(stringResource(R.string.tab_settings), Icons.Outlined.Settings, Icons.Filled.Settings),
-                    ), tab) { tab = it; showLog = false; settingsQuery = "" }
-                },
-            ) { pad ->
-                val m = Modifier.fillMaxSize().padding(pad)
+            val navItems = listOf(
+                NavEntry(stringResource(R.string.tab_home), Icons.Outlined.Shield, Icons.Filled.Shield),
+                NavEntry(stringResource(R.string.tab_servers), Icons.Outlined.Dns, Icons.Filled.Dns),
+                NavEntry(stringResource(R.string.tab_usage), Icons.Outlined.DataUsage, Icons.Filled.DataUsage),
+                NavEntry(stringResource(R.string.tab_settings), Icons.Outlined.Settings, Icons.Filled.Settings),
+            )
+            val selectTab: (Int) -> Unit = { tab = it; showLog = false; settingsQuery = "" }
+            // Back from another tab goes home first (on a TV the remote's Back is the only way around)
+            androidx.activity.compose.BackHandler(enabled = tab != 0) { selectTab(0) }
+            val tabs: @Composable (Modifier, androidx.compose.foundation.layout.PaddingValues) -> Unit = { m, pad ->
                 AnimatedContent(tab, transitionSpec = { fadeIn() togetherWith fadeOut() }, label = "tab") { t ->
                     when (t) {
                         0 -> HomeScreen(m, onToggle = { connect(null) }, onPick = { connect(it) }, onFastest = fastest,
@@ -384,16 +424,29 @@ class MainActivity : FragmentActivity() {
                             query = settingsQuery, onQuery = { settingsQuery = it },
                             // its progress is shown on the home screen
                             onNational = { tab = 0; national() },
-                            onExport = { pw -> backupPassword = pw; ownScreen = true; backupSaver.launch("netino-backup.nbk") },
-                            onImport = { pw -> backupPassword = pw; ownScreen = true; backupOpener.launch(arrayOf("*/*")) },
+                            onExport = { pw -> backupPassword = pw; launchOwn { backupSaver.launch("netino-backup.nbk") } },
+                            onImport = { pw -> backupPassword = pw; launchOwn { backupOpener.launch(arrayOf("*/*")) } },
                             onAppLock = ::setAppLock,
                         )
                     }
                 }
             }
+            if (isWideLayout()) {
+                // TV / tablet on its side: the tabs on a rail at the start, the content beside it
+                val tv = LocalTv.current
+                androidx.compose.foundation.layout.Row(Modifier.fillMaxSize().background(MaterialTheme.colorScheme.background)) {
+                    NetinoNavRail(navItems, tab, if (tv) Modifier.clip(MaterialTheme.shapes.large) else Modifier.statusBarsPadding(), onSelect = selectTab)
+                    tabs(Modifier.weight(1f).fillMaxSize().then(if (tv) Modifier.padding(start = 8.dp) else Modifier.navigationBarsPadding()),
+                        androidx.compose.foundation.layout.PaddingValues(0.dp))
+                }
+            } else Scaffold(
+                containerColor = MaterialTheme.colorScheme.background,
+                contentWindowInsets = androidx.compose.foundation.layout.WindowInsets(0),
+                bottomBar = { NetinoNavBar(navItems, tab, selectTab) },
+            ) { pad -> tabs(Modifier.fillMaxSize().padding(pad), pad) }
         }
         if (addOpen) AddServerSheet(onDismiss = { addOpen = false }, onScanQr = { scanQr() }, onQrImage = { pickQrImage() },
-            onFiles = { ownScreen = true; filePicker.launch(arrayOf("*/*")) })
+            onFiles = { launchOwn { filePicker.launch(arrayOf("*/*")) } })
     }
 
     /** National-internet mode: every way, servers inside Iran first (its progress shows on the home screen). */
@@ -415,8 +468,7 @@ class MainActivity : FragmentActivity() {
         Toast.makeText(this, msg, Toast.LENGTH_LONG).show()
     }
 
-    private fun scanQr() {
-        ownScreen = true
+    private fun scanQr() = launchOwn {
         qrScanner.launch(
             ScanOptions().setPrompt(getString(R.string.scan_prompt)).setBeepEnabled(false)
                 .setDesiredBarcodeFormats(ScanOptions.QR_CODE)
@@ -425,8 +477,7 @@ class MainActivity : FragmentActivity() {
         )
     }
 
-    private fun pickQrImage() {
-        ownScreen = true
+    private fun pickQrImage() = launchOwn {
         qrImagePicker.launch(androidx.activity.result.PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly))
     }
 

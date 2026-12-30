@@ -192,17 +192,33 @@ fun isDark(mode: ThemeMode) = when (mode) {
     ThemeMode.DARK -> true
 }
 
+@OptIn(androidx.compose.material3.ExperimentalMaterial3Api::class)
 @Composable
 fun AppTheme(mode: ThemeMode, batterySaver: Boolean = false, content: @Composable () -> Unit) {
     // Layout direction follows the active language (RTL for Persian, LTR for English)
     val dark = isDark(mode)
+    val ctx = LocalContext.current
+    val tv = remember { Tv.isTv(ctx) }
     CompositionLocalProvider(
         LocalStatusColors provides if (dark) DarkStatus else LightStatus,
         LocalMotion provides rememberMotion(batterySaver),
+        LocalTv provides tv,
     ) {
-        MaterialTheme(colorScheme = if (dark) Dark else Light, typography = AppTypography, shapes = AppShapes, content = content)
+        MaterialTheme(colorScheme = if (dark) Dark else Light, typography = AppTypography, shapes = AppShapes) {
+            // From across the room the usual focus tint (about 10%) can't be seen: on a TV what the remote is on is
+            // shaded clearly. Every button, row, tile and switch row takes it from here.
+            if (tv) CompositionLocalProvider(
+                androidx.compose.material3.LocalRippleConfiguration provides
+                    androidx.compose.material3.RippleConfiguration(rippleAlpha = TvRippleAlpha),
+                content = content,
+            ) else content()
+        }
     }
 }
+
+private val TvRippleAlpha = androidx.compose.material.ripple.RippleAlpha(
+    draggedAlpha = 0.16f, focusedAlpha = 0.30f, hoveredAlpha = 0.12f, pressedAlpha = 0.24f,
+)
 
 // ---------------- formatting ----------------
 fun formatBytes(b: Long): String = when {
