@@ -12,6 +12,12 @@ plugins {
 /** true: main publishes this version as a GitHub pre-release, offered only to people who turned test versions on. */
 val betaRelease = false
 
+/**
+ * The ABIs shipped. `-PwithX86` adds 32-bit x86 (both engines have it) for CI's Android TV emulator, whose images are
+ * x86 only; releases stay arm64 / armv7 / x86_64.
+ */
+val abis = listOf("arm64-v8a", "armeabi-v7a", "x86_64") + if (providers.gradleProperty("withX86").isPresent) listOf("x86") else emptyList()
+
 android {
     namespace = "com.netino.vpn"
     compileSdk = 36
@@ -20,10 +26,10 @@ android {
         applicationId = "com.netino.vpn"
         minSdk = 26
         targetSdk = 36
-        versionCode = 35
-        versionName = "2.16.0"
+        versionCode = 36
+        versionName = "2.17.0"
         // Only ship ABIs that libv2ray.aar provides
-        ndk { abiFilters += listOf("arm64-v8a", "armeabi-v7a", "x86_64") }
+        ndk { abiFilters += abis }
     }
 
     // Release signing key lives in keystore.properties (never commit it)
@@ -51,7 +57,7 @@ android {
         abi {
             isEnable = true
             reset()
-            include("arm64-v8a", "armeabi-v7a", "x86_64")
+            include(*abis.toTypedArray())
             isUniversalApk = true
         }
     }

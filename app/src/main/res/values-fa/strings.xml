@@ -729,4 +729,14 @@
     <string name="dns_leak_none_seen">هیچ سروری درخواست نداد؛ دوباره امتحان کنید</string>
     <string name="dns_leak_exit">دیده‌شده از: %1$s</string>
     <string name="dns_leak_no_answer">سرویس تست جواب نداد. کمی بعد دوباره امتحان کنید.</string>
+
+    <!-- Android TV -->
+    <string name="add_from_phone">ارسال از گوشی</string>
+    <string name="from_phone_steps">گوشی را به همان وای‌فای تلویزیون وصل کنید و این کد را با دوربین اسکن کنید (یا آدرس زیر را در مرورگر گوشی بنویسید). آنجا لینک کانفیگ، لینک اشتراک یا متن کانفیگ را بچسبانید و بفرستید.</string>
+    <string name="from_phone_waiting">منتظر گوشی…</string>
+    <string name="from_phone_received">دریافت‌شده از گوشی: %1$s</string>
+    <string name="from_phone_no_network">این تلویزیون آدرس وای‌فای یا شبکهٔ سیمی ندارد. به شبکه وصلش کنید و دوباره باز کنید.</string>
+    <string name="no_app_for_this">برنامه‌ای برای این کار روی این دستگاه نیست. به جایش از «ارسال از گوشی» استفاده کنید.</string>
+    <string name="vpn_missing_title">این تلویزیون نمی‌تواند اجازهٔ VPN بپرسد</string>
+    <string name="vpn_missing_body">پنجرهٔ «اجازهٔ VPN» اندروید روی این دستگاه نیست، برای همین نتینو هنوز نمی‌تواند وصل شود. با یک کامپیوتر در همان شبکه می‌شود یک بار با ADB اجازه داد (اشکال‌زدایی USB یا شبکه را در گزینه‌های توسعه‌دهندهٔ تلویزیون روشن کنید):</string>
 </resources>

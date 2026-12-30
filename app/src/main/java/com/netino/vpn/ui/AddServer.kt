@@ -1,5 +1,12 @@
 package com.netino.vpn.ui
 
+import androidx.compose.material.icons.outlined.PhoneAndroid
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.foundation.Image
+import androidx.compose.ui.graphics.asImageBitmap
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.foundation.rememberScrollState
 import android.content.ClipboardManager
 import android.content.Context
 import android.widget.Toast
@@ -133,7 +140,7 @@ private fun clipKind(text: String): Pair<ClipKind, Int>? {
 fun AddServerSheet(onDismiss: () -> Unit, onScanQr: () -> Unit, onQrImage: () -> Unit, onFiles: () -> Unit) {
     val ctx = LocalContext.current
     val cs = MaterialTheme.colorScheme
-    var dialog by remember { mutableStateOf(0) }   // 0 none, 1 manual, 2 subscription
+    var dialog by remember { mutableStateOf(0) }   // 0 none, 1 manual, 2 subscription, 3 from the phone
     val clip = remember { clipboardText(ctx) }
     val found = remember(clip) { clipKind(clip) }
     var ignored by remember { mutableStateOf(false) }
@@ -174,9 +181,13 @@ fun AddServerSheet(onDismiss: () -> Unit, onScanQr: () -> Unit, onQrImage: () ->
                     }
                 }
             }
-            val tiles = listOf(
+            // A TV has no camera and typing links with a remote is slow: there the phone sends them (first tile)
+            val tv = LocalTv.current
+            val camera = remember { Tv.hasCamera(ctx) }
+            val tiles = listOfNotNull(
+                if (tv || !camera) AddAction(Icons.Outlined.PhoneAndroid, R.string.add_from_phone) { dialog = 3 } else null,
                 AddAction(Icons.Outlined.ContentPaste, R.string.add_from_clipboard) { if (smartImport(ctx, clipboardText(ctx))) onDismiss() },
-                AddAction(Icons.Outlined.QrCodeScanner, R.string.add_scan_qr) { onDismiss(); onScanQr() },
+                if (camera) AddAction(Icons.Outlined.QrCodeScanner, R.string.add_scan_qr) { onDismiss(); onScanQr() } else null,
                 AddAction(Icons.Outlined.Image, R.string.add_qr_image) { onDismiss(); onQrImage() },
                 AddAction(Icons.Outlined.Description, R.string.add_files) { onDismiss(); onFiles() },
                 AddAction(Icons.Outlined.EditNote, R.string.add_manual) { dialog = 1 },
@@ -186,6 +197,8 @@ fun AddServerSheet(onDismiss: () -> Unit, onScanQr: () -> Unit, onQrImage: () ->
                 tiles.chunked(3).forEach { row ->
                     Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                         row.forEach { a -> Tile(a.icon, stringResource(a.label), Modifier.weight(1f), a.onClick) }
+                        // A short last row keeps the tiles the same width
+                        repeat(3 - row.size) { Spacer(Modifier.weight(1f)) }
                     }
                 }
             }
@@ -197,7 +210,58 @@ fun AddServerSheet(onDismiss: () -> Unit, onScanQr: () -> Unit, onQrImage: () ->
         1 -> ManualDialog(onDismiss = { dialog = 0 }, onDone = onDismiss)
         2 -> SubscriptionDialog(initialUrl = clipboardText(ctx).trim().takeIf { it.startsWith("https://") }.orEmpty(),
             onDismiss = { dialog = 0 }, onDone = onDismiss)
+        3 -> FromPhoneDialog(onDismiss = { dialog = 0 }, onDone = onDismiss)
     }
+}
+
+/**
+ * TV: a page on this TV's own network address, opened on the phone by its QR. What the phone sends there is imported
+ * as if it had been pasted here (links, subscriptions, configs), and the dialog stays open for more.
+ */
+@Composable
+private fun FromPhoneDialog(onDismiss: () -> Unit, onDone: () -> Unit) {
+    val ctx = LocalContext.current
+    val cs = MaterialTheme.colorScheme
+    val receiving by com.netino.vpn.service.PhoneImport.receiving.collectAsStateWithLifecycle()
+    var failed by remember { mutableStateOf(false) }
+    var starting by remember { mutableStateOf(true) }
+    var added by remember { mutableStateOf(false) }
+    androidx.compose.runtime.LaunchedEffect(Unit) {
+        failed = !kotlinx.coroutines.withContext(Dispatchers.IO) {
+            com.netino.vpn.service.PhoneImport.start { text -> if (smartImport(ctx, text)) added = true }
+        }
+        starting = false
+    }
+    androidx.compose.runtime.DisposableEffect(Unit) { onDispose { com.netino.vpn.service.PhoneImport.stop() } }
+    val url = receiving?.url
+    val img = remember(url) { url?.let { QrImage.encode(it)?.asImageBitmap() } }
+    val close = { if (added) onDone() else onDismiss() }
+    AlertDialog(
+        onDismissRequest = close,
+        confirmButton = { TextButton(onClick = close) { Text(stringResource(R.string.close)) } },
+        title = { Text(stringResource(R.string.add_from_phone)) },
+        text = {
+            when {
+                starting -> Box(Modifier.fillMaxWidth().padding(24.dp), contentAlignment = Alignment.Center) { CircularProgressIndicator() }
+                failed || url == null -> Text(stringResource(R.string.from_phone_no_network), color = cs.error)
+                // A TV's screen is short: the QR beside the steps there, above them on a phone
+                else -> FromPhoneLayout(wide = isWideLayout(), qr = { if (img != null) Image(img, url, Modifier.size(200.dp).clip(RoundedCornerShape(12.dp))) }) {
+                    Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                        Text(stringResource(R.string.from_phone_steps), style = MaterialTheme.typography.bodyLarge)
+                        // An address: reads left to right in both languages
+                        CompositionLocalProvider(LocalLayoutDirection provides LayoutDirection.Ltr) {
+                            Text(url, style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold, fontFamily = FontFamily.Monospace,
+                                modifier = Modifier.fillMaxWidth())
+                        }
+                        val n = receiving?.received ?: 0
+                        Text(if (n == 0) stringResource(R.string.from_phone_waiting) else stringResource(R.string.from_phone_received, localDigits("$n")),
+                            style = MaterialTheme.typography.bodyMedium, color = if (n == 0) cs.onSurfaceVariant else MaterialTheme.status.goodText,
+                            modifier = Modifier.semantics { liveRegion = LiveRegionMode.Polite })
+                    }
+                }
+            }
+        },
+    )
 }
 
 @Composable
@@ -299,4 +363,15 @@ fun subscriptionMessage(ctx: Context, e: Throwable): String {
         else -> ""
     }
     return main + hint
+}
+
+@Composable
+private fun FromPhoneLayout(wide: Boolean, qr: @Composable () -> Unit, steps: @Composable () -> Unit) {
+    if (wide) Row(horizontalArrangement = Arrangement.spacedBy(20.dp), verticalAlignment = Alignment.CenterVertically) {
+        qr()
+        Box(Modifier.weight(1f).verticalScroll(rememberScrollState())) { steps() }
+    } else Column(Modifier.verticalScroll(rememberScrollState()), horizontalAlignment = Alignment.CenterHorizontally,
+        verticalArrangement = Arrangement.spacedBy(12.dp)) {
+        qr(); steps()
+    }
 }
