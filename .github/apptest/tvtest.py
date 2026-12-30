@@ -270,20 +270,28 @@ def _():
     until("the remote on the connect button", lambda: t("cd_connect") in (focused() or []), 25, 1)
 
 
-@step("OK connects, traffic goes through")
+@step("OK on a server in the list connects through it")
 def _():
+    # Netino's own free list is on the emulator too: TV one is picked with the remote, which connects to it
+    focus_to("TV one", path=("right",) * 3 + ("down",) * 14 + ("up",) * 4)
     key("dpad_center", 1)
     until("the app says it is connected", lambda: on_screen(text=t("status_connected")), 45, 1)
     until("Android has the VPN", vpn_up, 10)
     traffic("one")
 
 
-@step("OK again disconnects")
+@step("the connect button disconnects, and OK on it connects again")
 def _():
-    focus_to(t("cd_disconnect"))
+    focus_to(t("cd_disconnect"), path=("left",) + ("up",) * 14 + ("right",) + ("up",) * 8)
     key("dpad_center", 1)
     until("the app says it is off", lambda: on_screen(text=t("status_disconnected")), 20, 1)
     until("the VPN is gone", lambda: not vpn_up(), 12)
+    assert t("cd_connect") in (focused() or []), f"the remote left the connect button: {focused()}"
+    key("dpad_center", 1)
+    until("connected again", lambda: on_screen(text=t("status_connected")), 45, 1)
+    traffic("one")
+    key("dpad_center", 1)
+    until("off again", lambda: on_screen(text=t("status_disconnected")), 20, 1)
 
 
 @step("every tab from the side rail")
@@ -328,6 +336,7 @@ def _():
     page = sh(f"printf '{req.replace('%', '%%')}' | nc -w 10 {host} {port}", timeout=30)
     assert "200 OK" in page.splitlines()[0], f"the page didn't take it: {page[:200]}"
     until("the dialog counts it", lambda: on_screen(text=t("from_phone_received").replace("%1$s", "1")), 10, 1)
+    shot("from phone, received")
     # A wrong path is refused
     bad = sh(f"printf 'GET /nope/ HTTP/1.0\\r\\n\\r\\n' | nc -w 10 {host} {port}", timeout=30)
     assert "404" in bad.splitlines()[0], f"a wrong path wasn't refused: {bad[:120]}"
@@ -338,6 +347,7 @@ def _():
 
 @step("Persian: right to left, rail on the right")
 def _():
+    sh(f"am force-stop {PKG}")
     sh(f"cmd locale set-app-locales {PKG} --user 0 --locales fa")
     sh(f"am start -n {PKG}/.ui.MainActivity")
     fa = strings("values-fa")

@@ -1,5 +1,6 @@
 package com.netino.vpn.ui
 
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.material.icons.outlined.PhoneAndroid
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.compose.material3.CircularProgressIndicator
@@ -236,141 +237,47 @@ private fun FromPhoneDialog(onDismiss: () -> Unit, onDone: () -> Unit) {
     val url = receiving?.url
     val img = remember(url) { url?.let { QrImage.encode(it)?.asImageBitmap() } }
     val close = { if (added) onDone() else onDismiss() }
-    AlertDialog(
-        onDismissRequest = close,
-        confirmButton = { TextButton(onClick = close) { Text(stringResource(R.string.close)) } },
-        title = { Text(stringResource(R.string.add_from_phone)) },
-        text = {
-            when {
-                starting -> Box(Modifier.fillMaxWidth().padding(24.dp), contentAlignment = Alignment.Center) { CircularProgressIndicator() }
-                failed || url == null -> Text(stringResource(R.string.from_phone_no_network), color = cs.error)
-                // A TV's screen is short: the QR beside the steps there, above them on a phone
-                else -> FromPhoneLayout(wide = isWideLayout(), qr = { if (img != null) Image(img, url, Modifier.size(200.dp).clip(RoundedCornerShape(12.dp))) }) {
-                    Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                        Text(stringResource(R.string.from_phone_steps), style = MaterialTheme.typography.bodyLarge)
-                        // An address: reads left to right in both languages
-                        CompositionLocalProvider(LocalLayoutDirection provides LayoutDirection.Ltr) {
-                            Text(url, style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold, fontFamily = FontFamily.Monospace,
-                                modifier = Modifier.fillMaxWidth())
+    val wide = isWideLayout()
+    // Its own dialog: an alert dialog is at most 560dp wide, too narrow for the QR beside the steps on a TV's short screen
+    androidx.compose.ui.window.Dialog(onDismissRequest = close,
+        properties = androidx.compose.ui.window.DialogProperties(usePlatformDefaultWidth = false)) {
+        Surface(shape = RoundedCornerShape(28.dp), color = cs.surfaceContainerHigh,
+            modifier = Modifier.fillMaxWidth(if (wide) 0.8f else 0.92f).widthIn(max = 860.dp)) {
+            Column(Modifier.padding(24.dp), verticalArrangement = Arrangement.spacedBy(16.dp)) {
+                Text(stringResource(R.string.add_from_phone), style = MaterialTheme.typography.headlineSmall)
+                when {
+                    starting -> Box(Modifier.fillMaxWidth().padding(24.dp), contentAlignment = Alignment.Center) { CircularProgressIndicator() }
+                    failed || url == null -> Text(stringResource(R.string.from_phone_no_network), color = cs.error)
+                    // A TV's screen is short: the QR beside the steps there, above them on a phone
+                    else -> FromPhoneLayout(wide, Modifier.weight(1f, fill = false), qr = { if (img != null) Image(img, url, Modifier.size(if (wide) 240.dp else 200.dp).clip(RoundedCornerShape(12.dp))) }) {
+                        Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                            // The address and what has arrived first: they must stay in view
+                            CompositionLocalProvider(LocalLayoutDirection provides LayoutDirection.Ltr) {
+                                Text(url, style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold, fontFamily = FontFamily.Monospace,
+                                    modifier = Modifier.fillMaxWidth())
+                            }
+                            val n = receiving?.received ?: 0
+                            Text(if (n == 0) stringResource(R.string.from_phone_waiting) else stringResource(R.string.from_phone_received, localDigits("$n")),
+                                style = MaterialTheme.typography.titleSmall, color = if (n == 0) cs.onSurfaceVariant else MaterialTheme.status.goodText,
+                                modifier = Modifier.semantics { liveRegion = LiveRegionMode.Polite })
+                            Text(stringResource(R.string.from_phone_steps), style = MaterialTheme.typography.bodyLarge)
                         }
-                        val n = receiving?.received ?: 0
-                        Text(if (n == 0) stringResource(R.string.from_phone_waiting) else stringResource(R.string.from_phone_received, localDigits("$n")),
-                            style = MaterialTheme.typography.bodyMedium, color = if (n == 0) cs.onSurfaceVariant else MaterialTheme.status.goodText,
-                            modifier = Modifier.semantics { liveRegion = LiveRegionMode.Polite })
                     }
                 }
+                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.End) {
+                    TextButton(onClick = close, modifier = Modifier.heightIn(min = 48.dp)) { Text(stringResource(R.string.close)) }
+                }
             }
-        },
-    )
-}
-
-@Composable
-private fun Tile(icon: ImageVector, label: String, modifier: Modifier, onClick: () -> Unit) {
-    val cs = MaterialTheme.colorScheme
-    Surface(onClick = onClick, shape = RoundedCornerShape(18.dp), color = cs.surfaceContainer, modifier = modifier.heightIn(min = 104.dp)) {
-        Column(Modifier.padding(10.dp), horizontalAlignment = Alignment.CenterHorizontally,
-            verticalArrangement = Arrangement.spacedBy(8.dp, Alignment.CenterVertically)) {
-            Box(Modifier.size(44.dp).clip(RoundedCornerShape(14.dp)).background(cs.surfaceContainerLowest), contentAlignment = Alignment.Center) {
-                Icon(icon, null, tint = cs.primary)
-            }
-            Text(label, style = MaterialTheme.typography.bodyMedium.copy(fontSize = 14.sp), fontWeight = FontWeight.Medium,
-                textAlign = TextAlign.Center, maxLines = 2)
         }
     }
 }
 
 @Composable
-private fun ManualDialog(onDismiss: () -> Unit, onDone: () -> Unit) {
-    val ctx = LocalContext.current
-    var text by remember { mutableStateOf("") }
-    AlertDialog(
-        onDismissRequest = onDismiss,
-        title = { Text(stringResource(R.string.add_manual)) },
-        text = {
-            Column {
-                Text(stringResource(R.string.config_hint), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                Spacer(Modifier.height(10.dp))
-                OutlinedTextField(text, { text = it }, label = { Text(stringResource(R.string.config)) },
-                    modifier = Modifier.fillMaxWidth().heightIn(min = 160.dp))
-            }
-        },
-        confirmButton = {
-            TextButton(enabled = text.isNotBlank(), onClick = { if (smartImport(ctx, text)) { onDismiss(); onDone() } }) {
-                Text(stringResource(R.string.add))
-            }
-        },
-        dismissButton = { TextButton(onClick = onDismiss) { Text(stringResource(R.string.cancel)) } },
-    )
-}
-
-@Composable
-private fun SubscriptionDialog(initialUrl: String, onDismiss: () -> Unit, onDone: () -> Unit) {
-    val ctx = LocalContext.current
-    val scope = rememberCoroutineScope()
-    var url by remember { mutableStateOf(initialUrl) }
-    var name by remember { mutableStateOf("") }
-    var busy by remember { mutableStateOf(false) }
-    var error by remember { mutableStateOf<String?>(null) }
-    AlertDialog(
-        onDismissRequest = { if (!busy) onDismiss() },
-        title = { Text(stringResource(R.string.add_subscription)) },
-        text = {
-            Column {
-                OutlinedTextField(url, { url = it }, label = { Text(stringResource(R.string.sub_url)) }, singleLine = true,
-                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Uri), modifier = Modifier.fillMaxWidth())
-                Spacer(Modifier.height(8.dp))
-                OutlinedTextField(name, { name = it }, label = { Text(stringResource(R.string.sub_name_optional)) }, singleLine = true,
-                    modifier = Modifier.fillMaxWidth())
-                // Why it failed stays in the dialog (a toast is gone before it can be read), with the link still there to fix
-                error?.let {
-                    Spacer(Modifier.height(8.dp))
-                    Text(it, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.error)
-                }
-            }
-        },
-        confirmButton = {
-            TextButton(enabled = url.isNotBlank() && !busy, onClick = {
-                busy = true
-                error = null
-                scope.launch {
-                    Repository.addSubscription(name, url.trim())
-                        .onSuccess { Toast.makeText(ctx, ctx.getString(R.string.sub_ok, it), Toast.LENGTH_SHORT).show(); onDismiss(); onDone() }
-                        .onFailure { error = subscriptionMessage(ctx, it) }
-                    busy = false
-                }
-            }) { Text(stringResource(if (busy) R.string.fetching else R.string.add)) }
-        },
-        dismissButton = { TextButton(onClick = onDismiss, enabled = !busy) { Text(stringResource(R.string.cancel)) } },
-    )
-}
-
-/** What went wrong with a subscription, in words that say what to do about it. */
-fun subscriptionMessage(ctx: Context, e: Throwable): String {
-    val se = SubscriptionError.from(e)
-    val main = when (se.reason) {
-        SubscriptionError.Reason.BAD_URL -> ctx.getString(R.string.sub_err_url)
-        SubscriptionError.Reason.DNS -> ctx.getString(R.string.sub_err_dns)
-        SubscriptionError.Reason.BLOCKED -> ctx.getString(R.string.sub_err_blocked)
-        SubscriptionError.Reason.TLS -> ctx.getString(R.string.sub_err_tls)
-        SubscriptionError.Reason.HTTP -> ctx.getString(R.string.sub_err_http, se.code)
-        SubscriptionError.Reason.EMPTY -> ctx.getString(R.string.sub_err_empty)
-        SubscriptionError.Reason.OTHER -> ctx.getString(R.string.sub_err_other, se.message.orEmpty())
-    }
-    // Filtered: say whether the VPN route was tried too, or that connecting first lets it be
-    val hint = when (se.reason) {
-        SubscriptionError.Reason.DNS, SubscriptionError.Reason.BLOCKED ->
-            " " + ctx.getString(if (LocalRoutes.tunnel() != null) R.string.sub_err_via_vpn else R.string.sub_err_connect_hint)
-        else -> ""
-    }
-    return main + hint
-}
-
-@Composable
-private fun FromPhoneLayout(wide: Boolean, qr: @Composable () -> Unit, steps: @Composable () -> Unit) {
-    if (wide) Row(horizontalArrangement = Arrangement.spacedBy(20.dp), verticalAlignment = Alignment.CenterVertically) {
+private fun FromPhoneLayout(wide: Boolean, modifier: Modifier, qr: @Composable () -> Unit, steps: @Composable () -> Unit) {
+    if (wide) Row(modifier, horizontalArrangement = Arrangement.spacedBy(20.dp), verticalAlignment = Alignment.CenterVertically) {
         qr()
         Box(Modifier.weight(1f).verticalScroll(rememberScrollState())) { steps() }
-    } else Column(Modifier.verticalScroll(rememberScrollState()), horizontalAlignment = Alignment.CenterHorizontally,
+    } else Column(modifier.verticalScroll(rememberScrollState()), horizontalAlignment = Alignment.CenterHorizontally,
         verticalArrangement = Arrangement.spacedBy(12.dp)) {
         qr(); steps()
     }
