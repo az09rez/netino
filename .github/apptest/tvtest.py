@@ -92,9 +92,22 @@ def on_screen(text=None, desc=None):
     return False
 
 
+KEYCODES = {"dpad_center": 23, "dpad_up": 19, "dpad_down": 20, "dpad_left": 21, "dpad_right": 22, "back": 4,
+            "up": 19, "down": 20, "left": 21, "right": 22}
+
+
 def key(name, wait=0.7):
-    d.press(name)
+    """A remote's button, as the system's own input sends it."""
+    sh(f"input keyevent {KEYCODES[name]}")
     time.sleep(wait)
+
+
+def view_focus():
+    """Which Android view has the focus (the Compose view must, or the remote's keys go nowhere) and the touch mode."""
+    top = sh("dumpsys activity top", timeout=40)
+    views = [l.strip()[:160] for l in top.splitlines() if re.search(r"\{[0-9a-f]+ \S+ \S?F", l)][:4]
+    touch = sh("dumpsys window | grep -m2 -i touchmode")
+    return f"touch mode: {touch} | focusable views: {views}"
 
 
 def focus_to(label, path=("down",) * 8 + ("right",) * 4 + ("up",) * 10 + ("left",) * 4 + ("down",) * 4):
@@ -113,6 +126,10 @@ def explain():
         texts = re.findall(r'(?:text|content-desc)="([^"]+)"', d.dump_hierarchy())
         print("  | screen: " + " / ".join(dict.fromkeys(texts))[:700])
         print(f"  | focused: {focused()}")
+        print(f"  | {view_focus()}")
+        for l in sh("dumpsys activity top", timeout=40).splitlines():
+            if "AndroidComposeView" in l:
+                print("  | view: " + l.strip()[:200])
         print(f"  | pid {sh(f'pidof {PKG}')}, VPN up: {vpn_up()}, window: {sh('dumpsys window | grep -m1 mCurrentFocus')}")
         log = subprocess.run(["adb", "logcat", "-d", "-b", "main,system,crash"], capture_output=True, text=True, errors="replace", timeout=60).stdout
         lines = [l for l in log.splitlines() if re.search("netino|AndroidRuntime|FATAL", l, re.I)]
