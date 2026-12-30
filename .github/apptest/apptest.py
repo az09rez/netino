@@ -112,6 +112,12 @@ def scroll_to(text, times=8):
 
 def tap_on_screen(text, timeout=20):
     xy = until(f"'{text}' on the screen", lambda: on_screen(text), timeout, 1)
+    for _ in range(5):   # a page still scrolling would move it away from under the tap
+        time.sleep(0.7)
+        now = on_screen(text)
+        if now == xy:
+            break
+        xy = now or xy
     d.click(*xy)
 
 
@@ -123,7 +129,7 @@ def explain():
     """What was going on, in the job's log: the screen's texts, the server's last connections, the system about the app."""
     try:
         texts = re.findall(r'(?:text|content-desc)="([^"]+)"', d.dump_hierarchy())
-        print("  | screen: " + " / ".join(dict.fromkeys(texts))[:700])
+        print("  | screen: " + " / ".join(dict.fromkeys(texts))[:2000])
         if ACCESS.exists():
             for l in ACCESS.read_text(errors="replace").splitlines()[-4:]:
                 print("  | server: " + l)
@@ -616,10 +622,13 @@ def _():
     if not scroll_to(t("dns_leak_start")):
         layout()
     tap_on_screen(t("dns_leak_start"))
-    found = re.escape(t("dns_leak_found").split("%")[0])
-    outcomes = {"ok": d(text=t("dns_leak_ok")), "leak": d(textMatches=found + ".*"),
-                "none seen": d(text=t("dns_leak_none_seen")), "no answer": d(text=t("dns_leak_no_answer"))}
-    got = until("a result", lambda: next((k for k, v in outcomes.items() if v.exists), None), 60, 1)
+    outcomes = {"ok": t("dns_leak_ok"), "leak": t("dns_leak_found").split("%")[0],
+                "none seen": t("dns_leak_none_seen"), "no answer": t("dns_leak_no_answer")}
+
+    def outcome():   # by the dump too: the selectors can miss a result that is on the screen
+        texts = [n.attrib.get("text", "") for n in ET.fromstring(d.dump_hierarchy()).iter("node") if n.attrib.get("package") == PKG]
+        return next((k for k, v in outcomes.items() if any(x.startswith(v) for x in texts)), None)
+    got = until("a result", outcome, 60, 1)
     shot("dns-leak")
     # The test service is outside: its silence isn't the app's fault, a leak is
     assert got != "leak", "DNS servers in Iran answered the tunnel's DNS"
